@@ -1,0 +1,181 @@
+"""The pages of each role of the WholeSystemUI app, for screenshots.py, states.py and a11y_scan.py.
+
+Each page is (name, hash address, sample account). The account None means the page is opened without logging
+in. The Warehouse and Delivery chats add their role here; the shared helpers below work for every role.
+"""
+
+import os
+from urllib.parse import urljoin
+
+BASE = os.environ.get("LMS_UI_BASE", "http://127.0.0.1:5174/")
+PASSWORD = "Linen7Route"
+LIVE_BASE = os.environ.get("LMS_UI_BASE", "http://127.0.0.1:18093/client/redesign/index.html")
+LIVE_LOGIN = "/shared/shared-login.html"
+LIVE_CLIENT_A = os.environ.get("LMS_M10E_TEST_A_USERNAME", "m10e-fixture-a")
+LIVE_CLIENT_B = os.environ.get("LMS_M10E_TEST_B_USERNAME", "m10e-fixture-b")
+LIVE_PASSWORDS = {
+    LIVE_CLIENT_A: os.environ.get("LMS_M10E_TEST_A_PASSWORD", PASSWORD),
+    LIVE_CLIENT_B: os.environ.get("LMS_M10E_TEST_B_PASSWORD", PASSWORD),
+}
+
+ROLES = {
+    "client-live": {
+        "start": "/client/overview",
+        "nav": "Client pages",
+        "pages": [
+            ("01-login", LIVE_LOGIN, None),
+            ("02-overview", "#/client/overview", LIVE_CLIENT_A),
+            ("03-my-orders", "#/client/orders", LIVE_CLIENT_A),
+            ("04-my-orders-need-you", "#/client/orders?show=needs", LIVE_CLIENT_A),
+            ("05-order-awaiting-payment", "#/client/orders/ORD-CPREVIEW-AWAITING", LIVE_CLIENT_A),
+            ("06-order-paid", "#/client/orders/ORD-CPREVIEW-PAID", LIVE_CLIENT_A),
+            ("07-order-failed-choose", "#/client/orders/ORD-M10E-FAILED", LIVE_CLIENT_A),
+            ("08-pay-for-order", "#/client/orders/ORD-CPREVIEW-AWAITING/pay", LIVE_CLIENT_A),
+            ("09-place-an-order", "#/client/place-order", LIVE_CLIENT_A),
+            ("10-notifications", "#/client/notifications", LIVE_CLIENT_A),
+            ("11-account-settings", "#/client/account", LIVE_CLIENT_A),
+            ("12-test-tools-unavailable", "#/client/test-tools", LIVE_CLIENT_A),
+            ("13-not-found", "#/client/nowhere", LIVE_CLIENT_A),
+            ("14-welcome-refused", "/shared/shared-welcome.html?sharedShowWelcomeNotice=ACCESS_DENIED", LIVE_CLIENT_A),
+            ("15-change-password", "/shared/shared-change-password.html", LIVE_CLIENT_A),
+            ("16-order-other-client", "#/client/orders/ORD-M10E-OTHER", LIVE_CLIENT_B),
+        ],
+    },
+    "client": {
+        "start": "/client/overview",
+        "nav": "Client pages",
+        "pages": [
+            ("01-login", "#/login", None),
+            ("02-overview", "#/client/overview", "client_0461"),
+            ("03-my-orders", "#/client/orders", "client_0461"),
+            ("04-my-orders-need-you", "#/client/orders?show=needs", "client_0461"),
+            ("05-order-awaiting-payment", "#/client/orders/ORD-10260", "client_0461"),
+            ("06-order-out-for-delivery", "#/client/orders/ORD-10247", "client_0461"),
+            ("07-order-cancelled-refund", "#/client/orders/ORD-10225", "client_0461"),
+            ("08-pay-for-order", "#/client/orders/ORD-10260/pay", "client_0461"),
+            ("09-place-an-order", "#/client/place-order", "client_0461"),
+            ("10-notifications", "#/client/notifications", "client_0461"),
+            ("11-account-settings", "#/client/account", "client_0461"),
+            ("12-test-tools", "#/client/test-tools", "client_0461"),
+            ("13-not-found", "#/client/nowhere", "client_0461"),
+            ("14-welcome-refused", "#/welcome?notice=NOT_ALLOWED", "client_0461"),
+            ("15-change-password", "#/change-password", "client_0461"),
+            ("16-order-failed-choose", "#/client/orders/ORD-10222", "client_0453"),
+            ("17-order-redelivery-requested", "#/client/orders/ORD-10233", "client_0462"),
+            ("18-order-ready-for-redelivery", "#/client/orders/ORD-10234", "client_0462"),
+            ("19-overview-needs-choice", "#/client/overview", "client_0453"),
+            ("20-pay-open-checkout", "#/client/orders/ORD-10263/pay", "client_0473"),
+            ("21-account-nothing-saved", "#/client/account", "client_0466"),
+        ],
+    },
+    "warehouse": {
+        "start": "/warehouse/overview",
+        "nav": "Warehouse pages",
+        "pages": [
+            ("01-login", "#/login", None),
+            ("02-overview", "#/warehouse/overview", "wh_picker_02"),
+            ("03-my-orders", "#/warehouse/tasks", "wh_picker_02"),
+            ("04-available-orders", "#/warehouse/available", "wh_picker_02"),
+            ("05-picking-task", "#/warehouse/tasks/ORD-10261", "wh_picker_02"),
+            ("06-picking-task-waiting-restock", "#/warehouse/tasks/ORD-10244", "wh_picker_02"),
+            ("07-picking-task-not-started", "#/warehouse/tasks/ORD-10251", "wh_picker_02"),
+            ("08-picking-task-packed", "#/warehouse/tasks/ORD-10238", "wh_picker_02"),
+            ("09-picking-task-refused", "#/warehouse/tasks/ORD-10255", "wh_picker_02"),
+            ("10-pickup-lists", "#/warehouse/pickup-lists", "wh_picker_02"),
+            ("11-pickup-list", "#/warehouse/pickup-lists/5", "wh_picker_02"),
+            ("12-returns", "#/warehouse/returns", "wh_picker_02"),
+            ("13-receive-return", "#/warehouse/returns/26", "wh_picker_02"),
+            ("14-notifications", "#/warehouse/notifications", "wh_picker_02"),
+            ("15-stock", "#/warehouse/stock", "wh_picker_02"),
+            ("16-stock-low", "#/warehouse/stock?show=low", "wh_picker_02"),
+            ("17-history", "#/warehouse/history", "wh_picker_02"),
+            ("18-order", "#/warehouse/history/ORD-10238", "wh_picker_02"),
+            ("19-scan-log", "#/warehouse/scan-log", "wh_picker_02"),
+            ("20-test-tools", "#/warehouse/test-tools", "wh_picker_02"),
+            ("21-not-found", "#/warehouse/nowhere", "wh_picker_02"),
+            ("22-welcome-refused", "#/welcome?notice=NOT_ALLOWED", "wh_picker_02"),
+            ("23-change-password", "#/change-password", "wh_picker_02"),
+            ("24-my-orders-none", "#/warehouse/tasks", "wh_picker_04"),
+            ("25-overview-no-task", "#/warehouse/overview", "wh_picker_04"),
+        ],
+    },
+    "delivery": {
+        "start": "/delivery/overview",
+        "nav": "Delivery pages",
+        "pages": [
+            ("01-login", "#/login", None),
+            ("02-overview", "#/delivery/overview", "dl_driver_01"),
+            ("03-pickup", "#/delivery/pickup", "dl_driver_01"),
+            ("04-pickup-list-claimed", "#/delivery/pickup/1", "dl_driver_01"),
+            ("05-pickup-list-to-claim", "#/delivery/pickup/6", "dl_driver_01"),
+            ("06-my-deliveries", "#/delivery/deliveries", "dl_driver_01"),
+            ("07-my-deliveries-to-start", "#/delivery/deliveries?show=start", "dl_driver_01"),
+            ("08-delivery-on-the-way", "#/delivery/deliveries/ORD-10247", "dl_driver_01"),
+            ("09-delivery-to-start", "#/delivery/deliveries/ORD-10249", "dl_driver_01"),
+            ("10-delivery-reassigned", "#/delivery/deliveries/ORD-10240", "dl_driver_01"),
+            ("11-delivery-returned", "#/delivery/deliveries/ORD-10222", "dl_driver_01"),
+            ("12-record-outcome-delivered", "#/delivery/deliveries/ORD-10247/outcome", "dl_driver_01"),
+            ("13-record-outcome-failed", "#/delivery/deliveries/ORD-10247/outcome?outcome=failed", "dl_driver_01"),
+            ("14-returns", "#/delivery/returns", "dl_driver_01"),
+            ("15-attempt-history", "#/delivery/history", "dl_driver_01"),
+            ("16-notifications", "#/delivery/notifications", "dl_driver_01"),
+            ("17-decisions-and-integrations", "#/delivery/integrations", "dl_driver_01"),
+            ("18-test-tools", "#/delivery/test-tools", "dl_driver_01"),
+            ("19-not-found", "#/delivery/nowhere", "dl_driver_01"),
+            ("20-welcome-refused", "#/welcome?notice=NOT_ALLOWED", "dl_driver_01"),
+            ("21-change-password", "#/change-password", "dl_driver_01"),
+            ("22-overview-return-on-the-way", "#/delivery/overview", "dl_driver_03"),
+            ("23-my-deliveries-on-the-way-back", "#/delivery/deliveries", "dl_driver_03"),
+            ("24-pickup-list-vehicle-full", "#/delivery/pickup/5", "dl_driver_04"),
+            ("25-pickup-with-closed-list", "#/delivery/pickup", "dl_driver_04"),
+        ],
+    },
+}
+
+
+def go(page, hash_route, wait=600, *, live=False):
+    if live:
+        address = urljoin(LIVE_BASE, hash_route)
+        if page.url.split("#")[0] == address.split("#")[0]:
+            page.goto(address)
+            page.reload()
+        else:
+            page.goto(address)
+        page.wait_for_selector("h1", state="visible")
+        page.wait_for_load_state("networkidle")
+        page.get_by_text("Loading the page…", exact=True).wait_for(state="hidden")
+        return
+    page.evaluate("(h) => { location.hash = h; }", hash_route)
+    page.wait_for_timeout(wait)
+
+
+def log_out(page):
+    """Logs out through the frame or the welcome page, if someone is logged in."""
+    go(page, "#/", 400)
+    if "/login" in page.url:
+        return
+    page.locator("button:has-text('Log out'):visible").first.click()
+    page.wait_for_function("location.hash.includes('/login')")
+    page.wait_for_timeout(250)
+
+
+def log_in(page, username, password=None, *, live=False):
+    if live:
+        if LIVE_LOGIN not in page.url:
+            page.context.clear_cookies()
+            page.goto(urljoin(LIVE_BASE, LIVE_LOGIN))
+        page.wait_for_selector("#sharedLoginUserUsernameInput")
+        password = password if password is not None else LIVE_PASSWORDS[username]
+    else:
+        log_out(page)
+        go(page, "#/login", 300)
+        password = password if password is not None else PASSWORD
+    page.fill("#sharedLoginUserUsernameInput", username)
+    page.fill("#sharedLoginUserPasswordInput", password)
+    page.click("form button[type=submit]")
+    if live:
+        page.wait_for_url("**/client/redesign/index.html#/client/overview")
+        page.wait_for_load_state("networkidle")
+    else:
+        page.wait_for_function("!location.hash.includes('/login')")
+        page.wait_for_timeout(700)

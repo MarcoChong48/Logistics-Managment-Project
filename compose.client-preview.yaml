@@ -1,0 +1,39 @@
+name: lms-client-redesign-preview
+
+services:
+  db:
+    environment:
+      POSTGRES_DB: lms_m10e_acceptance
+      LMS_M10E_TEST_A_USERNAME: "${LMS_M10E_TEST_A_USERNAME:-m10e-fixture-a}"
+      LMS_M10E_TEST_A_PASSWORD: "${LMS_M10E_TEST_A_PASSWORD:-Linen7Route}"
+      LMS_M10E_TEST_B_USERNAME: "${LMS_M10E_TEST_B_USERNAME:-m10e-fixture-b}"
+      LMS_M10E_TEST_B_PASSWORD: "${LMS_M10E_TEST_B_PASSWORD:-Linen7Route}"
+      LMS_M10E_TEST_ROLE_USERNAME: "${LMS_M10E_TEST_ROLE_USERNAME:-m10e-fixture-role}"
+      LMS_M10E_TEST_ROLE_PASSWORD: "${LMS_M10E_TEST_ROLE_PASSWORD:-Linen7Route}"
+      LMS_M10E_TEST_FORCED_USERNAME: "${LMS_M10E_TEST_FORCED_USERNAME:-m10e-fixture-forced}"
+      LMS_M10E_TEST_FORCED_PASSWORD: "${LMS_M10E_TEST_FORCED_PASSWORD:-Linen7Route}"
+    healthcheck:
+      # TCP is ready only after Postgres runs the initialization scripts and restarts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lms -d lms_m10e_acceptance"]
+    volumes:
+      - ./database/05_client_stripe_sandbox.sql:/docker-entrypoint-initdb.d/05_client_stripe_sandbox.sql:ro
+      - ./database/07_delivery_changes.sql:/docker-entrypoint-initdb.d/07_delivery_changes.sql:ro
+      - ./database/client-preview-fixtures.sql:/docker-entrypoint-initdb.d/09_client_preview_fixtures.sql:ro
+      - ./backend/src/test/js/client-portal-fixtures.sql:/client-preview-fixtures/client-portal-fixtures.sql:ro
+      # The fixture script requires an empty product table. Apply the optional samples after it.
+      - ./database/02_sample_data.sql:/docker-entrypoint-initdb.d/10_sample_data.sql:ro
+
+  backend:
+    ports: !override
+      - "127.0.0.1:${LMS_CLIENT_PREVIEW_PORT:-18093}:8081"
+    environment:
+      SERVER_SERVLET_SESSION_COOKIE_NAME: LMS_CLIENT_PREVIEW_SESSION
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/lms_m10e_acceptance
+      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/lms-client-preview/,file:/lms-admin-preview/,classpath:/static/
+      LMS_BOOTSTRAP_ADMIN_RESET_ON_START: "false"
+      LMS_CLIENT_PREVIEW_ENABLED: "true"
+      LMS_CLIENT_STRIPE_ENABLED: "false"
+      LMS_STRIPE_RETURN_URL: "http://127.0.0.1:${LMS_CLIENT_PREVIEW_PORT:-18093}/client/redesign/payment-return.html"
+    volumes:
+      - ./WholeSystemUI/.spring-preview:/lms-client-preview:ro
+      - ./frontend/.spring-preview:/lms-admin-preview:ro

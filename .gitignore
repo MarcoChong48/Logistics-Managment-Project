@@ -27,3 +27,11 @@ replay_pid*
 .env
 .env.*
 !.env.example
+!/WholeSystemUI/.env.live
+
+# Generated Client preview files
+/WholeSystemUI/node_modules/
+/WholeSystemUI/dist/
+/WholeSystemUI/.spring-preview/
+/WholeSystemUI/test-output/
+__pycache__/

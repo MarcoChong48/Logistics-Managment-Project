@@ -24,13 +24,17 @@ public final class SharedStartPageRule {
      *              Until then those roles use the welcome page.
      */
     public static String sharedFindStartPage(SharedUserRole role) {
+        return sharedFindStartPage(role, false);
+    }
+
+    static String sharedFindStartPage(SharedUserRole role, boolean clientPreviewEnabled) {
         // PLACEHOLDER OUTPUT PO-10
         // To: Client, Warehouse and Delivery owners.
         // What: The first page for each role after login.
         // How to use: Replace the welcome address on your role's line when its first page is ready.
         return switch (role) {
             case ADMIN -> "/admin/admin-dashboard.html";
-            case CLIENT -> "/shared/shared-welcome.html";
+            case CLIENT -> clientPreviewEnabled ? "/client/redesign/index.html#/client/overview" : "/shared/shared-welcome.html";
             case WAREHOUSE_WORKER -> "/warehouse/warehouse-available-orders.html";
             case DELIVERY_WORKER -> "/delivery/index.html";
         };

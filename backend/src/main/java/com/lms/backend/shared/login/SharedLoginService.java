@@ -350,7 +350,9 @@ public class SharedLoginService {
         if (mustChangePassword) {
             return "/shared/shared-change-password.html";
         }
-        return SharedStartPageRule.sharedFindStartPage(role);
+        boolean clientPreviewEnabled = sharedViewSessionEnvironment.getProperty(
+                "lms.shared.client-preview-enabled", Boolean.class, false);
+        return SharedStartPageRule.sharedFindStartPage(role, clientPreviewEnabled);
     }
 
     /**
