@@ -6,22 +6,21 @@
 
 import { useState } from "react";
 import { ChevronDown, RefreshCw, Search, Truck } from "lucide-react";
-import { AllClear, Button, ButtonLink, CellMain, CellSub, EmptyState, Flag, PageHeader, Slip, StatusBadge, TextLink } from "../../shared/components/ui";
+import { AllClear, Button, ButtonLink, CellMain, CellSub, EmptyState, Flag, InlineMessage, PageHeader, Slip, StatusBadge, TextLink } from "../../shared/components/ui";
 import { DataTable, type Column } from "../../shared/components/DataTable";
 import { SegmentedFilter } from "../../shared/components/SegmentedFilter";
 import { inputClass } from "../../shared/components/form";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
 import { useWideTables } from "../../shared/lib/useMediaQuery";
 import { startOfToday } from "../../shared/lib/clock";
 import { formatClock, plural } from "../../shared/lib/format";
 import { cn } from "../../shared/lib/cn";
-import { readWorkspace } from "../api/delivery";
 import type { Task, Workspace } from "../api/types";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 import { DeliveringTo } from "../components/DeliveringTo";
 import { ReportReturnDialog, StartDeliveryDialog } from "../components/Dialogs";
-import { countsOf, FAILURE_WORDS, isCodeSearch, phaseOf, sortTasks, taskWord, type Phase } from "../lib/words";
+import { ATTEMPTS_UNAVAILABLE, countsOf, FAILURE_WORDS, isCodeSearch, phaseOf, sortTasks, taskWord, type Phase } from "../lib/words";
 import { anyPending } from "../lib/usePendingChange";
 
 const FILTERS: Array<{ value: "all" | Phase; label: string }> = [
@@ -42,7 +41,7 @@ const savedKey = (user: string) => `lms-delivery-filters:${user}`;
 function readSaved(user: string): SavedFilter[] {
   try {
     const value = JSON.parse(window.localStorage.getItem(savedKey(user)) ?? "[]");
-    return Array.isArray(value) ? value.filter((f) => f && typeof f.q === "string" && FILTERS.some((x) => x.value === f.show)).slice(0, 8) : [];
+    return Array.isArray(value) ? value.filter((f) => f && typeof f.q === "string" && (!f.q || isCodeSearch(f.q)) && FILTERS.some((x) => x.value === f.show)).slice(0, 8) : [];
   } catch {
     return [];
   }
@@ -51,7 +50,7 @@ function readSaved(user: string): SavedFilter[] {
 /** What happens now, in one sentence. */
 function stepWords(task: Task, ws: Workspace): string {
   const attempt = ws.attempts.find((a) => a.id === task.activeAttemptId);
-  switch (phaseOf(task)) {
+  switch (phaseOf(task, ws.capabilities.attempts)) {
     case "road":
       return attempt ? `On the way since ${formatClock(attempt.startedAt)}.` : "On the way.";
     case "start":
@@ -70,7 +69,7 @@ function stepWords(task: Task, ws: Workspace): string {
 const itemCount = (task: Task) => plural(task.products.reduce((sum, p) => sum + p.quantity, 0), "item");
 
 export function DeliveriesPage() {
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const { values, set, clear } = useListParams({ q: "", show: "all" });
   const wide = useWideTables();
   const [search, setSearch] = useState(values.q);
@@ -87,11 +86,12 @@ export function DeliveriesPage() {
   const savedFilters = saved ?? readSaved(user);
   const c = countsOf(ws, startOfToday());
   const tasks = sortTasks(ws.tasks, ws);
+  const phase = (task: Task) => phaseOf(task, ws.capabilities.attempts);
   const query = search.trim().toLowerCase();
   const matches = (t: Task) => !query || [t.orderReference, t.qrCode, t.recipientName ?? "", ...t.products.map((p) => `${p.sku} ${p.name}`)].join(" ").toLowerCase().includes(query);
   const searched = tasks.filter(matches);
-  const counts = Object.fromEntries(FILTERS.map((f) => [f.value, f.value === "all" ? searched.length : searched.filter((t) => phaseOf(t) === f.value).length]));
-  const shown = searched.filter((t) => values.show === "all" || phaseOf(t) === values.show);
+  const counts = Object.fromEntries(FILTERS.map((f) => [f.value, f.value === "all" ? searched.length : searched.filter((t) => phase(t) === f.value).length]));
+  const shown = searched.filter((t) => values.show === "all" || phase(t) === values.show);
   const filtered = Boolean(query) || values.show !== "all";
   const blocked = anyPending() ? "Retry the last change first." : null;
 
@@ -127,14 +127,15 @@ export function DeliveriesPage() {
       key: "order",
       title: "Order",
       mobile: "title",
+      className: "[overflow-wrap:anywhere]",
       cell: (t) => (
         <>
-          <CellMain>
+          <CellMain className="[overflow-wrap:anywhere]">
             <TextLink to={`/delivery/deliveries/${t.orderReference}`}>{t.orderReference}</TextLink>
-            {phaseOf(t) === "reassigned" && <Flag family="closed">Reassigned</Flag>}
+            {phase(t) === "reassigned" && <Flag family="closed">Reassigned</Flag>}
           </CellMain>
           <CellSub>
-            <span className="whitespace-nowrap">{t.qrCode}</span>
+            <span className="[overflow-wrap:anywhere]">{t.qrCode}</span>
             <span className="whitespace-nowrap">{itemCount(t)}</span>
           </CellSub>
         </>
@@ -145,15 +146,15 @@ export function DeliveriesPage() {
       key: "to",
       title: "Delivering to",
       mobile: "wide",
-      className: "min-w-[240px]",
-      mobileHidden: (t) => phaseOf(t) === "reassigned" || phaseOf(t) === "back",
-      cell: (t) => <DeliveringTo task={t} items={false} call={phaseOf(t) === "road"} compact={!wide} />,
+      className: "w-[22%] [overflow-wrap:anywhere]",
+      mobileHidden: (t) => phase(t) === "reassigned" || phase(t) === "back",
+      cell: (t) => <DeliveringTo task={t} items={false} call={phase(t) === "road"} compact={!wide} />,
     },
     {
       key: "items",
       title: "Items",
       mobile: "hidden",
-      className: "min-w-[200px]",
+      className: "w-[18%] [overflow-wrap:anywhere]",
       cell: (t) => (
         <ul className="space-y-0.5">
           {t.products.map((p) => (
@@ -164,7 +165,7 @@ export function DeliveriesPage() {
         </ul>
       ),
     },
-    { key: "now", title: "Now", mobile: "wide", className: "min-w-[170px] max-w-[260px]", cell: (t) => <span>{stepWords(t, ws)}</span> },
+    { key: "now", title: "Now", mobile: "wide", className: "w-[16%]", cell: (t) => <span>{stepWords(t, ws)}</span> },
     {
       key: "actions",
       title: "Actions",
@@ -212,6 +213,7 @@ export function DeliveriesPage() {
           </Button>
         }
       />
+      {!ws.capabilities.attempts && <InlineMessage kind="information">{ATTEMPTS_UNAVAILABLE}</InlineMessage>}
       <Slip labelledBy="deliveriesTitle">
         <h2 id="deliveriesTitle" className="sr-only">
           Packages with you

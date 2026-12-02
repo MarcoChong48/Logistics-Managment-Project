@@ -3,6 +3,8 @@
 
 import type { StatusLook } from "../../shared/lib/status";
 import { statusLook } from "../../shared/lib/status";
+import { displayCode } from "../../shared/lib/privacy";
+import { DELIVERY_LIVE } from "../../shared/liveMode";
 import type { PickupListView, ProblemReason, ProofType, Task, Workspace } from "../api/types";
 
 /** The failure reasons of a delivery attempt (backend codes), in the order of the reason select. */
@@ -17,6 +19,10 @@ export const FAILURE_WORDS: Record<string, string> = {
 };
 
 export const FAILURE_OPTIONS = ["CLIENT_NOT_HOME", "WRONG_ADDRESS", "CLIENT_REFUSED", "UNABLE_TO_CONTACT", "OTHER"] as const;
+export const PICKUP_UNAVAILABLE = "Pickup actions are pending integration.";
+export const ATTEMPTS_UNAVAILABLE = "Delivery actions are pending integration.";
+export const RETURNS_UNAVAILABLE = "Return actions are pending integration.";
+export const PROOFS_UNAVAILABLE = "Saving proof is pending integration.";
 
 /** What the client is told for each reason (the standard words, never the worker's note; Client 19.2). */
 export const CLIENT_WORDS: Record<string, string> = {
@@ -55,9 +61,9 @@ export function listLook(status: string): StatusLook {
 export type Phase = "start" | "road" | "failed" | "back" | "reassigned";
 
 /** Where a package with the worker stands, for its badge, filter and step. */
-export function phaseOf(task: Task): Phase {
+export function phaseOf(task: Task, attemptsEnabled = true): Phase {
   if (task.returnPending) return "back";
-  if (!task.canStart && !task.canDeliver && !task.canFail && !task.canReturn) return "reassigned";
+  if (attemptsEnabled && !task.canStart && !task.canDeliver && !task.canFail && !task.canReturn) return "reassigned";
   if (task.status === "SHIPPED") return "start";
   if (task.status === "OUT_FOR_DELIVERY") return "road";
   return "failed";
@@ -71,7 +77,8 @@ const PHASE_ORDER: Record<Phase, number> = { road: 0, start: 1, failed: 2, back:
 /** Packages that wait for the worker first: on the way, then to start, then failed, then on the way back. */
 export function sortTasks(tasks: Task[], workspace: Workspace): Task[] {
   const started = (task: Task) => workspace.attempts.find((a) => a.id === task.activeAttemptId)?.startedAt ?? Number.MAX_SAFE_INTEGER;
-  return tasks.slice().sort((a, b) => PHASE_ORDER[phaseOf(a)] - PHASE_ORDER[phaseOf(b)] || started(a) - started(b) || a.orderReference.localeCompare(b.orderReference));
+  const rank = (task: Task) => PHASE_ORDER[phaseOf(task, workspace.capabilities.attempts)];
+  return tasks.slice().sort((a, b) => rank(a) - rank(b) || started(a) - started(b) || a.orderReference.localeCompare(b.orderReference));
 }
 
 /** Packages that still wait for collection on a claimed list. */
@@ -108,6 +115,7 @@ export function countsOf(workspace: Workspace, startOfDay: number): Counts {
   const listsToClaim = lists.filter((l) => l.status === "OPEN").length;
   const packagesToCollect = lists.filter((l) => l.status === "CLAIMED").reduce((sum, l) => sum + waitingOn(l), 0);
   const tasks = workspace.tasks;
+  const phases = tasks.map((task) => phaseOf(task, workspace.capabilities.attempts));
   const toStart = tasks.filter((t) => t.canStart).length;
   const onTheWay = tasks.filter((t) => t.canDeliver).length;
   const toReport = tasks.filter((t) => t.status === "DELIVERY_FAILED" && t.canReturn).length;
@@ -125,9 +133,9 @@ export function countsOf(workspace: Workspace, startOfDay: number): Counts {
     toBringBack,
     deliveredToday: ended.filter((a) => a.outcome === "DELIVERED").length,
     failedToday: ended.filter((a) => a.outcome === "FAILED").length,
-    stillToGo: tasks.filter((t) => phaseOf(t) === "start" || phaseOf(t) === "road").length,
+    stillToGo: phases.filter((phase) => phase === "start" || phase === "road").length,
     withYou: tasks.length,
-    moved: tasks.filter((t) => phaseOf(t) === "reassigned").length,
+    moved: phases.filter((phase) => phase === "reassigned").length,
     unread: workspace.notifications.filter((n) => !n.read).length,
     reviews: workspace.reviewQueue.length,
   };
@@ -149,11 +157,12 @@ export function nextStepOf(workspace: Workspace): NextStep {
   if (road) return { kind: "record", task: road, since: workspace.attempts.find((a) => a.id === road.activeAttemptId)?.startedAt ?? null };
   const start = sorted.find((t) => t.canStart);
   if (start) return { kind: "start", task: start };
-  const collecting = workspace.pickupLists.filter((l) => l.status === "CLAIMED" && waitingOn(l) > 0).sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0))[0];
+  const pickupLists = workspace.capabilities.pickup ? workspace.pickupLists : [];
+  const collecting = pickupLists.filter((l) => l.status === "CLAIMED" && waitingOn(l) > 0).sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0))[0];
   if (collecting) return { kind: "collect", list: collecting };
-  const done = workspace.pickupLists.filter((l) => l.status === "CLAIMED" && waitingOn(l) === 0).sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0))[0];
+  const done = pickupLists.filter((l) => l.status === "CLAIMED" && waitingOn(l) === 0).sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0))[0];
   if (done) return { kind: "close", list: done };
-  const claim = workspace.pickupLists.filter((l) => l.status === "OPEN").sort((a, b) => a.createdAt - b.createdAt)[0];
+  const claim = pickupLists.filter((l) => l.status === "OPEN").sort((a, b) => a.createdAt - b.createdAt)[0];
   if (claim) return { kind: "claim", list: claim };
   const failed = sorted.find((t) => t.status === "DELIVERY_FAILED" && t.canReturn);
   if (failed) return { kind: "return", task: failed };
@@ -195,10 +204,16 @@ export function reviewLine(review: Workspace["reviewQueue"][number], workspace: 
 /** True for a text that is an order or package code: the only search words a page may keep in its address. */
 export const isCodeSearch = (text: string) => /^(?:ORD|PKG|TEST)-[A-Z0-9-]+$/i.test(text.trim());
 
+const PACKAGE_UUID = /^ORD-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-PACKAGE$/i;
+
+export const displayDeliveryCode = (code: string) => PACKAGE_UUID.test(code) ? code : displayCode(code);
+
 /** A list code or package code as typed: the backend compares stored codes exactly. */
 export function normaliseCode(code: string): string {
-  const text = code.trim();
+  const text = code.trim().slice(0, 160);
   if (/^pl-/i.test(text)) return `PL-${text.slice(3).toLowerCase()}`;
+  const uuid = DELIVERY_LIVE ? PACKAGE_UUID.exec(text)?.[1] : undefined;
+  if (uuid) return `ORD-${uuid.toLowerCase()}-PACKAGE`;
   if (/^(pkg|ord|test)-/i.test(text)) return text.toUpperCase();
   return text;
 }

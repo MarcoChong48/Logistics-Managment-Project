@@ -7,22 +7,21 @@ import { RefreshCw, Undo2 } from "lucide-react";
 import { AllClear, Button, CellMain, CellSub, EmptyState, Flag, Note, PageHeader, Slip, SlipHeader, SlipStrip, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
 import { DataTable, type Column } from "../../shared/components/DataTable";
 import { Pager } from "../../shared/components/Pager";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
 import { startOfToday } from "../../shared/lib/clock";
 import { plural } from "../../shared/lib/format";
 import { hidePrivateValue } from "../../shared/lib/privacy";
-import { readWorkspace } from "../api/delivery";
 import type { ReturnRecord, Task } from "../api/types";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 import { ReportReturnDialog } from "../components/Dialogs";
-import { countsOf, FAILURE_WORDS, reviewLine } from "../lib/words";
+import { countsOf, FAILURE_WORDS, RETURNS_UNAVAILABLE, reviewLine } from "../lib/words";
 import { anyPending } from "../lib/usePendingChange";
 
 const PAGE = 20;
 
 export function ReturnsPage() {
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const { values, set } = useListParams({ page: "1" });
   const [dialog, setDialog] = useState<Task | null>(null);
 
@@ -130,7 +129,7 @@ export function ReturnsPage() {
         <Slip labelledBy="returnableTitle">
           <SlipHeader title="Packages you can return" titleID="returnableTitle" count={returnable.length} />
           <SlipStrip>
-            <Note>The warehouse confirms each return. Until then the package stays with you and no stock changes.</Note>
+            <Note>{ws.capabilities.returns ? "The warehouse confirms each return. Until then the package stays with you and no stock changes." : RETURNS_UNAVAILABLE}</Note>
           </SlipStrip>
           <DataTable
             columns={returnColumns}

@@ -7,17 +7,16 @@ import { useParams } from "react-router";
 import { BackLink, Button, ButtonLink, FactList, Flag, InlineMessage, Note, PageHeader, Part, Slip, SlipBody, SlipHeader, StatusBadge, TimeText } from "../../shared/components/ui";
 import { Journey, type JourneyStop } from "../../shared/components/Journey";
 import { Timeline } from "../../shared/components/Timeline";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { formatClock, formatDate, formatTime, plural } from "../../shared/lib/format";
 import { hidePrivateValue } from "../../shared/lib/privacy";
-import { readWorkspace } from "../api/delivery";
-import type { Attempt, Proof, Task, Workspace } from "../api/types";
+import type { Attempt, Task, Workspace } from "../api/types";
 import { LoadFailed, PageLoading, Refused } from "../components/PageStates";
 import { DeliveringTo, PRIVATE_NOTE } from "../components/DeliveringTo";
 import { ReportReturnDialog, StartDeliveryDialog } from "../components/Dialogs";
 import { LostAnswer } from "../components/LostAnswer";
 import { ProofWindow } from "../components/ProofWindow";
-import { FAILURE_WORDS, phaseOf, proofWords, taskWord } from "../lib/words";
+import { ATTEMPTS_UNAVAILABLE, FAILURE_WORDS, phaseOf, proofWords, taskWord } from "../lib/words";
 import { usePendingChange } from "../lib/usePendingChange";
 
 const reasonWords = (code: string | null) => (code ? (FAILURE_WORDS[code] ?? "Other") : "Other");
@@ -27,7 +26,7 @@ function journeyOf(task: Task | null, latest: Attempt | null, ws: Workspace): { 
   const ended = latest?.endedAt ?? null;
   const stop = (key: string, label: string, state: JourneyStop["state"], time: number | null, note: string | null = null): JourneyStop => ({ key, label, state, time, note });
   if (task) {
-    const phase = phaseOf(task);
+    const phase = phaseOf(task, ws.capabilities.attempts);
     if (task.status === "SHIPPED")
       return {
         stops: [stop("collected", "Collected", "current", null), stop("road", "Out for delivery", "upcoming", null), stop("end", "Delivered", "upcoming", null)],
@@ -56,9 +55,9 @@ function journeyOf(task: Task | null, latest: Attempt | null, ws: Workspace): { 
 
 export function DeliveryPage() {
   const { reference = "" } = useParams();
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const [open, setOpen] = useState<"start" | "return" | null>(null);
-  const [proof, setProof] = useState<Proof | null>(null);
+  const [proofID, setProofID] = useState<string | null>(null);
   const back = <BackLink to="/delivery/deliveries">Back to my deliveries</BackLink>;
   const title = (
     <>
@@ -66,7 +65,8 @@ export function DeliveryPage() {
     </>
   );
   const task = workspace.data?.tasks.find((t) => t.orderReference === reference) ?? null;
-  const change = usePendingChange(`package:${task?.id ?? reference}`);
+  const packageId = task?.id ?? workspace.data?.attempts.find((a) => a.orderReference === reference)?.packageId;
+  const change = usePendingChange(`package:${packageId ?? reference}`);
 
   if (workspace.status === "loading") return <PageLoading title={title} back={back} />;
   if (workspace.status === "error" || !workspace.data) return <LoadFailed title={title} message={workspace.message} onRetry={workspace.reload} back={back} />;
@@ -80,10 +80,11 @@ export function DeliveryPage() {
   const latest = attempts.at(-1) ?? null;
   const receipt = returns[0] ?? null;
   const journey = journeyOf(task, latest, ws);
-  const phase = task ? phaseOf(task) : null;
+  const phase = task ? phaseOf(task, ws.capabilities.attempts) : null;
   const badge = task ? taskWord(task) : latest?.outcome === "DELIVERED" ? "DELIVERED" : receipt ? receipt.status : latest?.outcome === "FAILED" ? "DELIVERY_FAILED" : "UNKNOWN";
   const packageCode = task?.qrCode ?? null;
   const activeProofs = task?.canDeliver ? (attempts.find((a) => a.id === task.activeAttemptId)?.proofs ?? []).filter((p) => p.url) : [];
+  const proof = activeProofs.find((p) => p.id === proofID);
 
   // One history: attempts of this worker, retained summaries and returns, by day.
   const entries: Array<{ time: number; text: string; actor: string | null }> = [];
@@ -123,7 +124,8 @@ export function DeliveryPage() {
       <div className="space-y-5 lg:space-y-6">
         {change.pending && <LostAnswer pending={change.pending} onRetry={change.retry} />}
 
-        {task && phase !== "reassigned" && phase !== "back" && (
+        {task && !ws.capabilities.attempts && <InlineMessage kind="information">{ATTEMPTS_UNAVAILABLE}</InlineMessage>}
+        {task && ws.capabilities.attempts && phase !== "reassigned" && phase !== "back" && (
           <section aria-labelledby="stepTitle" className="rounded-card border border-line bg-apricot-tint px-4 py-4 md:px-5">
             <h2 id="stepTitle" className="text-card-title font-[650]">
               {phase === "road" ? "Record what happened at the door" : phase === "start" ? "Start the delivery" : "Bring the package back"}
@@ -178,7 +180,7 @@ export function DeliveryPage() {
                           <span>
                             {proofWords(p.type)}, saved <TimeText time={p.createdAt} />
                           </span>
-                          <Button small onClick={() => setProof(p)} aria-label={`Show the ${proofWords(p.type).toLowerCase()} saved at ${formatClock(p.createdAt)}`}>
+                          <Button small onClick={() => setProofID(p.id)} aria-label={`Show the ${proofWords(p.type).toLowerCase()} saved at ${formatClock(p.createdAt)}`}>
                             Show
                           </Button>
                         </li>
@@ -219,7 +221,7 @@ export function DeliveryPage() {
 
       {open === "start" && task && <StartDeliveryDialog task={task} onClose={() => setOpen(null)} />}
       {open === "return" && task && <ReportReturnDialog task={task} onClose={() => setOpen(null)} />}
-      {proof && <ProofWindow proof={proof} onClose={() => setProof(null)} />}
+      {proof && <ProofWindow proof={proof} onClose={() => setProofID(null)} />}
     </>
   );
 }

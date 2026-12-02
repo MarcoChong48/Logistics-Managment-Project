@@ -32,6 +32,7 @@ function useWindowChange(scope: string) {
     const result = await change.run({
       what,
       retryLabel,
+      confirmation: retryLabel,
       send: call,
       after: (answer) => {
         if (answer.ok) afterClose(() => toast.show("success", success(answer)));

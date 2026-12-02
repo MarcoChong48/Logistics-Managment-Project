@@ -4,13 +4,12 @@
 
 import { FactList, InlineMessage, PageHeader, Slip, SlipBody, SlipHeader, StatusBadge, TimeText } from "../../shared/components/ui";
 import { DataTable, type Column } from "../../shared/components/DataTable";
-import { useLoad } from "../../shared/lib/useLoad";
-import { readWorkspace } from "../api/delivery";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import type { Decision } from "../api/types";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 
 export function IntegrationsPage() {
-  const workspace = useLoad(readWorkspace, [], { live: false });
+  const workspace = useDeliveryWorkspace(false);
   if (workspace.status === "loading") return <PageLoading title="Decisions and integrations" />;
   if (workspace.status === "error" || !workspace.data) return <LoadFailed title="Decisions and integrations" message={workspace.message} onRetry={workspace.reload} />;
   const ws = workspace.data;

@@ -1,0 +1,5 @@
+@media (max-width: 767px), (pointer: coarse) {
+  .delivery-live-frame :is(button, a[href]):not(.sr-only) {
+    min-block-size: 44px;
+  }
+}

@@ -17,6 +17,9 @@ import { restartSessionTimer } from "../../shared/session";
 import { now, startOfToday } from "../../shared/lib/clock";
 import { TIME } from "../../shared/lib/format";
 import { fail, ok, type ActionResult } from "../../shared/lib/result";
+import { DELIVERY_LIVE } from "../../shared/liveMode";
+import { liveDelivery } from "./live";
+import { ANSWER_LOST } from "./types";
 import type {
   Attempt,
   Decision,
@@ -43,7 +46,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IMAGE_TYPES = ["image/jpeg", "image/png"];
 
 /** The code of a lost answer: the change may be saved, so the page retries it with the same request ID. */
-export const ANSWER_LOST = "ANSWER_LOST";
+export { ANSWER_LOST };
 
 // ----- session, requests and errors (SharedRuleException shapes) ----------------------------------------------------
 
@@ -337,6 +340,7 @@ const INTEGRATIONS: Integration[] = [
 
 /** GET /api/delivery/workspace: everything the Delivery pages show for the worker who is logged in. */
 export function readWorkspace(): Promise<ActionResult<Workspace>> {
+  if (DELIVERY_LIVE) return liveDelivery.readWorkspace();
   return read((me) => {
     assignOpenLists(db, now());
     const pickupLists = listView(me);
@@ -397,6 +401,7 @@ function collectorList(me: User, listId: string) {
 
 /** POST /api/delivery/pickup-lists/claim { qrCode, requestId }: the worker confirms the list assigned to them. */
 export function claimList(qrCode: string, requestId: string): Promise<ActionResult> {
+  if (DELIVERY_LIVE) return liveDelivery.claimList(qrCode, requestId);
   return change((me) => {
     const qr = (qrCode ?? "").trim();
     if (!qr) return bad("Enter qrCode.");
@@ -426,6 +431,7 @@ export function claimList(qrCode: string, requestId: string): Promise<ActionResu
 
 /** POST /api/delivery/pickup-lists/{listId}/collect { packageQrCode, requestId }: one package leaves the warehouse. */
 export function collectPackage(listId: string, packageQrCode: string, requestId: string): Promise<ActionResult> {
+  if (DELIVERY_LIVE) return liveDelivery.collectPackage(listId, packageQrCode, requestId);
   return change((me) => {
     const qr = (packageQrCode ?? "").trim();
     if (!qr) return bad("Enter packageQrCode.");
@@ -467,6 +473,7 @@ export function collectPackage(listId: string, packageQrCode: string, requestId:
 
 /** POST /api/delivery/pickup-lists/{listId}/cannot-collect { packageId, reason, note, requestId }. */
 export function cannotCollect(listId: string, input: { packageId: string; reason: string; note: string }, requestId: string): Promise<ActionResult> {
+  if (DELIVERY_LIVE) return liveDelivery.cannotCollect(listId, input, requestId);
   return change((me) => {
     const reason = (input.reason ?? "").trim();
     const note = (input.note ?? "").trim();
@@ -496,6 +503,7 @@ export function cannotCollect(listId: string, input: { packageId: string; reason
 
 /** POST /api/delivery/pickup-lists/{listId}/close { requestId }: ends the list; eligible packages go on a new list. */
 export function closeList(listId: string, requestId: string): Promise<ActionResult<{ replacementListId: string | null }>> {
+  if (DELIVERY_LIVE) return liveDelivery.closeList(listId, requestId);
   return change((me) =>
     command(me, "CLOSE", String(listId), requestId, {}, () => {
       const list = collectorList(me, listId);
@@ -562,6 +570,7 @@ function checkedAttempt(me: User, pkg: DeliveryPackage) {
 
 /** POST /api/delivery/packages/{id}/start { requestId }: this order only goes from Shipped to Out for delivery. */
 export function startDelivery(packageId: string, requestId: string): Promise<ActionResult<{ attemptId: string }>> {
+  if (DELIVERY_LIVE) return liveDelivery.startDelivery(packageId, requestId);
   return change((me) =>
     command(me, "START", String(packageId), requestId, {}, () => {
       const pkg = heldPackage(me, packageId);
@@ -597,6 +606,7 @@ function fingerprint(text: string): string {
 
 /** POST /api/delivery/packages/{id}/proofs (multipart: type, file, requestId): saves one signature or photo. */
 export async function uploadProof(packageId: string, type: ProofType, file: Blob, requestId: string): Promise<ActionResult<{ id: string; type: ProofType; url: string }>> {
+  if (DELIVERY_LIVE) return liveDelivery.uploadProof(packageId, type, file, requestId);
   if (type !== "SIGNATURE" && type !== "PHOTO") return respond(bad("Choose Photo or Signature."));
   if (file.size === 0 || file.size > SETTINGS.photoLimitBytes) return respond(bad("Choose a non-empty image no larger than 5 MB."));
   if (!IMAGE_TYPES.includes(file.type)) return respond(bad("Choose a valid PNG or JPEG image."));
@@ -624,6 +634,7 @@ export async function uploadProof(packageId: string, type: ProofType, file: Blob
 
 /** POST /api/delivery/packages/{id}/outcome { outcome, reason, note, proofIds, requestId }: Delivered or Failed. */
 export function recordOutcome(packageId: string, input: { outcome: "DELIVERED" | "FAILED"; reason: string | null; note: string | null; proofIds: string[] }, requestId: string): Promise<ActionResult> {
+  if (DELIVERY_LIVE) return liveDelivery.recordOutcome(packageId, input, requestId);
   return change((me) =>
     command(me, "OUTCOME", String(packageId), requestId, input, () => {
       const pkg = heldPackage(me, packageId);
@@ -674,6 +685,7 @@ export function recordOutcome(packageId: string, input: { outcome: "DELIVERED" |
 
 /** POST /api/delivery/packages/{id}/return { reason, requestId }: the package goes back; the warehouse confirms it. */
 export function reportReturn(packageId: string, reason: string, requestId: string): Promise<ActionResult<{ returnId: string }>> {
+  if (DELIVERY_LIVE) return liveDelivery.reportReturn(packageId, reason, requestId);
   return change((me) => {
     const words = (reason ?? "").trim();
     if (!words) return bad("Enter reason.");

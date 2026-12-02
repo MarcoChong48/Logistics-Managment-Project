@@ -7,7 +7,7 @@ import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { HashRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { ToastProvider, useToast } from "./shared/components/Toast";
 import { Button } from "./shared/components/ui";
-import { LIVE_LOGIN_PAGE, LIVE_PASSWORD_PAGE, LIVE_WELCOME_PAGE, LMS_LIVE } from "./shared/liveMode";
+import { DELIVERY_LIVE, LIVE_LOGIN_PAGE, LIVE_PASSWORD_PAGE, LIVE_WELCOME_PAGE, LMS_LIVE } from "./shared/liveMode";
 import { ACCESS_DENIED_PAGE, cancelLiveSessionCheck, hideLiveClient, leaveLiveClient, listenForLiveSessionChanges, refreshLiveSession, useLiveSessionState } from "./shared/liveSession";
 import { db, useDbVersion } from "./sample/store";
 import type { Role } from "./sample/types";
@@ -108,9 +108,15 @@ function PageTitle() {
     else {
       const reference = match.found?.[1] ?? "";
       try {
-        document.title = match.title.replace("$1", decodeURIComponent(reference));
+        const decoded = decodeURIComponent(reference);
+        const deliveryReference = location.pathname.startsWith("/delivery/pickup/")
+          ? /^[1-9][0-9]*$/.test(decoded)
+          : /^(?:ORD|TEST)-[A-Z0-9-]{1,64}$/i.test(decoded);
+        document.title = DELIVERY_LIVE && reference && !deliveryReference
+          ? "LMS Delivery"
+          : match.title.replace("$1", decoded);
       } catch {
-        document.title = "Order - LMS Client";
+        document.title = DELIVERY_LIVE ? "LMS Delivery" : "Order - LMS Client";
       }
     }
     window.scrollTo(0, 0);
@@ -128,7 +134,7 @@ function RequireRole({ role, children }: { role: Role; children: ReactNode }) {
   return <>{children}</>;
 }
 
-function RequireLiveClient({ children }: { children: ReactNode }) {
+function RequireLiveRole({ role, children }: { role: "CLIENT" | "DELIVERY_WORKER"; children: ReactNode }) {
   const state = useLiveSessionState();
   const [concealed, setConcealed] = useState(true);
   const toast = useToast();
@@ -147,7 +153,7 @@ function RequireLiveClient({ children }: { children: ReactNode }) {
         });
         return;
       }
-      void refreshLiveSession().then(() => {
+      void refreshLiveSession(role).then(() => {
         if (turn === visibilityTurn && !document.hidden) setConcealed(false);
       });
     };
@@ -175,7 +181,7 @@ function RequireLiveClient({ children }: { children: ReactNode }) {
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", restore);
     };
-  }, [toast]);
+  }, [role, toast]);
 
   useEffect(() => {
     if (!identity) toast.clear();
@@ -184,21 +190,27 @@ function RequireLiveClient({ children }: { children: ReactNode }) {
   if (state.status === "error") {
     return (
       <main className="space-y-4 px-8 py-10">
-        <h1 className="text-page-title font-bold">Could not open the Client portal</h1>
+        <h1 className="text-page-title font-bold">{role === "CLIENT" ? "Could not open the Client portal" : "Could not open the Delivery workspace"}</h1>
         <p role="alert">{state.message}</p>
         <Button level="main" onClick={async () => {
-          await refreshLiveSession();
+          await refreshLiveSession(role);
           if (!document.hidden) setConcealed(false);
         }}>Try again</Button>
       </main>
     );
   }
   if (state.status !== "ready" || !state.session) return loading;
-  return <div key={identity} hidden={concealed}>{children}</div>;
+  return <div key={identity} className={role === "DELIVERY_WORKER" ? "delivery-live-frame" : undefined} hidden={concealed}>{children}</div>;
 }
 
 function ClientAccess({ children }: { children: ReactNode }) {
-  return LMS_LIVE ? <RequireLiveClient>{children}</RequireLiveClient> : <RequireRole role="CLIENT">{children}</RequireRole>;
+  return LMS_LIVE ? <RequireLiveRole role="CLIENT">{children}</RequireLiveRole> : <RequireRole role="CLIENT">{children}</RequireRole>;
+}
+
+function DeliveryAccess({ children }: { children: ReactNode }) {
+  return DELIVERY_LIVE
+    ? <RequireLiveRole role="DELIVERY_WORKER">{children}</RequireLiveRole>
+    : <RequireRole role="DELIVERY_WORKER">{children}</RequireRole>;
 }
 
 function LiveSharedPage({ address }: { address: string }) {
@@ -208,7 +220,7 @@ function LiveSharedPage({ address }: { address: string }) {
 
 function Home() {
   useDbVersion();
-  return <Navigate to={LMS_LIVE ? "/client/overview" : startPageOf(db.session)} replace />;
+  return <Navigate to={DELIVERY_LIVE ? "/delivery/overview" : LMS_LIVE ? "/client/overview" : startPageOf(db.session)} replace />;
 }
 
 const loading = <p className="px-8 py-10 text-ink-muted">Loading the page…</p>;
@@ -224,7 +236,7 @@ export function App() {
             <Route path="/login" element={LMS_LIVE ? <LiveSharedPage address={LIVE_LOGIN_PAGE} /> : <LoginPage />} />
             <Route path="/change-password" element={LMS_LIVE ? <LiveSharedPage address={LIVE_PASSWORD_PAGE} /> : <ChangePasswordPage />} />
             <Route path="/welcome" element={LMS_LIVE ? <LiveSharedPage address={LIVE_WELCOME_PAGE} /> : <WelcomePage />} />
-            <Route
+            {!DELIVERY_LIVE && <Route
               path="/client"
               element={
                 <ClientAccess>
@@ -243,9 +255,8 @@ export function App() {
               <Route path="account" element={<ClientAccountPage />} />
               <Route path="test-tools" element={!LMS_LIVE && db.testModeIsEnabled ? <ClientTestToolsPage /> : <ClientNotFoundPage />} />
               <Route path="*" element={<ClientNotFoundPage />} />
-            </Route>
+            </Route>}
             {!LMS_LIVE && (
-              <>
                 <Route
                   path="/warehouse"
                   element={
@@ -271,12 +282,14 @@ export function App() {
                   <Route path="test-tools" element={db.testModeIsEnabled ? <WarehouseTestToolsPage /> : <WarehouseNotFoundPage />} />
                   <Route path="*" element={<WarehouseNotFoundPage />} />
                 </Route>
+            )}
+            {(!LMS_LIVE || DELIVERY_LIVE) && (
                 <Route
                   path="/delivery"
                   element={
-                    <RequireRole role="DELIVERY_WORKER">
+                    <DeliveryAccess>
                       <DeliveryFrame />
-                    </RequireRole>
+                    </DeliveryAccess>
                   }
                 >
                   <Route index element={<Navigate to="/delivery/overview" replace />} />
@@ -290,10 +303,9 @@ export function App() {
                   <Route path="history" element={<DeliveryHistoryPage />} />
                   <Route path="notifications" element={<DeliveryNotificationsPage />} />
                   <Route path="integrations" element={<DeliveryIntegrationsPage />} />
-                  <Route path="test-tools" element={db.testModeIsEnabled ? <DeliveryTestToolsPage /> : <DeliveryNotFoundPage />} />
+                  <Route path="test-tools" element={!DELIVERY_LIVE && db.testModeIsEnabled ? <DeliveryTestToolsPage /> : <DeliveryNotFoundPage />} />
                   <Route path="*" element={<DeliveryNotFoundPage />} />
                 </Route>
-              </>
             )}
             <Route path="*" element={LMS_LIVE ? <LiveSharedPage address={ACCESS_DENIED_PAGE} /> : <Home />} />
           </Routes>

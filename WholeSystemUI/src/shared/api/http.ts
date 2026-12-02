@@ -28,6 +28,7 @@ export interface ApiResponseEvent {
 
 export interface RequestOptions {
   body?: unknown;
+  formData?: FormData;
   serializedBody?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
@@ -81,8 +82,8 @@ async function request(method: string, path: string, options: RequestOptions, ca
     headers.set(token.name, token.value);
   }
   if (options.idempotencyKey !== undefined) headers.set("Idempotency-Key", options.idempotencyKey);
-  const payload = options.serializedBody ?? (options.body == null ? undefined : JSON.stringify(options.body));
-  if (payload !== undefined) headers.set("Content-Type", "application/json");
+  const payload = options.formData ?? options.serializedBody ?? (options.body == null ? undefined : JSON.stringify(options.body));
+  if (typeof payload === "string") headers.set("Content-Type", "application/json");
   options.signal?.throwIfAborted();
   await options.beforeSend?.();
   options.signal?.throwIfAborted();
@@ -142,4 +143,9 @@ export async function requestJson<T>(method: string, path: string, options: Requ
       ? { name, value } : undefined;
   }
   return result;
+}
+
+/** Send multipart data with the shared CSRF header. The browser adds the multipart boundary. */
+export function postForm<T>(path: string, formData: FormData, signal?: AbortSignal): Promise<T> {
+  return requestJson<T>("POST", path, { formData, signal });
 }

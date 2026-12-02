@@ -11,17 +11,16 @@ import { DataTable, type Column } from "../../shared/components/DataTable";
 import { LastScans, ScanBox, type ScanAnswer, type ScanRow } from "../../shared/components/ScanBox";
 import { CameraScanWindow } from "../../shared/components/CameraScanWindow";
 import { ProgressCount } from "../../shared/components/ProgressCount";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { formatTime } from "../../shared/lib/format";
 import { now } from "../../shared/lib/clock";
-import { displayCode } from "../../shared/lib/privacy";
 import { keepCodes } from "../../shared/lib/keepCodes";
 import { collectPackage, readWorkspace } from "../api/delivery";
 import type { ListPackage, PickupListView } from "../api/types";
 import { LoadFailed, PageLoading, Refused } from "../components/PageStates";
 import { LostAnswer } from "../components/LostAnswer";
 import { CannotCollectDialog, CloseListDialog } from "../components/Dialogs";
-import { collectedOn, itemLines, listLook, listName, normaliseCode, PROBLEM_WORDS, waitingOn } from "../lib/words";
+import { collectedOn, displayDeliveryCode, itemLines, listLook, listName, normaliseCode, PICKUP_UNAVAILABLE, PROBLEM_WORDS, waitingOn } from "../lib/words";
 import { usePendingChange } from "../lib/usePendingChange";
 import { useTouchScreen } from "../lib/useTouch";
 import { ClaimBox } from "../components/ClaimBox";
@@ -32,7 +31,7 @@ const OUTCOME_ORDER: Record<string, number> = { PENDING: 0, CANNOT_COLLECT: 1, C
 
 export function PickupListPage() {
   const { id = "" } = useParams();
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const change = usePendingChange(`list:${id}`);
   const [answer, setAnswer] = useState<ScanAnswer | null>(null);
   const [scans, setScans] = useState<ScanRow[]>(() => scansByList.get(id) ?? []);
@@ -54,17 +53,20 @@ export function PickupListPage() {
   const waiting = waitingOn(list);
   const problems = list.packages.filter((p) => p.collectionOutcome === "CANNOT_COLLECT").length;
   const claimed = list.status === "CLAIMED";
-  const blocked = change.pending ? "Retry the last change first." : null;
+  const pickupEnabled = workspace.data.capabilities.pickup;
+  const blocked = !pickupEnabled ? PICKUP_UNAVAILABLE : change.pending ? "Retry the last change first." : null;
 
   const addScan = (code: string, result: ScanRow["result"]) => {
-    const next = [{ key: `${now()}-${code}-${Math.random()}`, time: now(), code, result }, ...scans].slice(0, 5);
+    const next = [{ key: `${now()}-${Math.random()}`, time: now(), code: displayDeliveryCode(code).toUpperCase(), result }, ...scans].slice(0, 5);
     scansByList.set(id, next);
     setScans(next);
   };
 
   const check = async (raw: string) => {
-    const code = normaliseCode(raw);
-    const shown = displayCode(code);
+    if (blocked) return;
+    const normalized = normaliseCode(raw);
+    const code = list.packages.find((pkg) => pkg.qrCode.toLowerCase() === normalized.toLowerCase())?.qrCode ?? normalized;
+    const shown = displayDeliveryCode(code);
     await change.run({
       what: `package ${shown}`,
       retryLabel: "Retry the same scan",
@@ -161,6 +163,8 @@ export function PickupListPage() {
         count={list.status === "OPEN" ? `Assigned to you, made ${formatTime(list.createdAt)}.` : `Made ${formatTime(list.createdAt)}, claimed ${formatTime(list.claimedAt)}.`}
       />
 
+      {!claimed && change.pending && <LostAnswer pending={change.pending} onRetry={change.retry} />}
+
       <div className="grid items-start gap-5 lg:gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <Slip labelledBy="collectTitle">
           <SlipHeader title={claimed ? "Collect packages" : list.status === "OPEN" ? "Claim this list first" : "This list is closed"} titleID="collectTitle" />
@@ -178,7 +182,7 @@ export function PickupListPage() {
             {list.status === "OPEN" && (
               <>
                 <p>Scan this list’s QR at the warehouse to claim it. Then scan each package as it goes into your vehicle.</p>
-                <ClaimBox showLink={false} />
+                <ClaimBox showLink={false} unavailable={!pickupEnabled} />
               </>
             )}
             {list.stale && claimed && <InlineMessage kind="information">No package was scanned on this list for 30 minutes, so a Warehouse Worker or an Admin reviews it. Close the list when you have taken what you can.</InlineMessage>}
@@ -246,7 +250,7 @@ export function PickupListPage() {
         </div>
       </div>
 
-      {camera && (
+      {camera && pickupEnabled && (
         <CameraScanWindow
           title="Scan the package labels"
           continuous
@@ -263,8 +267,8 @@ export function PickupListPage() {
           }
         />
       )}
-      {problem && <CannotCollectDialog list={list} pkg={problem} onClose={() => setProblem(null)} />}
-      {closing && <CloseListDialog list={list} onClose={() => setClosing(false)} />}
+      {problem && pickupEnabled && <CannotCollectDialog list={list} pkg={problem} onClose={() => setProblem(null)} />}
+      {closing && pickupEnabled && <CloseListDialog list={list} onClose={() => setClosing(false)} />}
     </>
   );
 }

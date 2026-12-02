@@ -12,20 +12,20 @@ import { CaptureBox } from "../../shared/components/CaptureBox";
 import { ConfirmDialog, afterClose } from "../../shared/components/ConfirmDialog";
 import { SelectField, TextAreaField } from "../../shared/components/form";
 import { useToast } from "../../shared/components/Toast";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
 import { useWideTables } from "../../shared/lib/useMediaQuery";
 import { formatAge, formatClock } from "../../shared/lib/format";
 import { now } from "../../shared/lib/clock";
 import { fail } from "../../shared/lib/result";
 import { cn } from "../../shared/lib/cn";
-import { readWorkspace, recordOutcome, SETTINGS, uploadProof } from "../api/delivery";
+import { recordOutcome, uploadProof } from "../api/delivery";
 import type { Proof, ProofType, Task } from "../api/types";
 import { LoadFailed, PageLoading, Refused } from "../components/PageStates";
 import { DeliveringTo } from "../components/DeliveringTo";
 import { LostAnswer } from "../components/LostAnswer";
 import { ProofWindow } from "../components/ProofWindow";
-import { CLIENT_WORDS, FAILURE_OPTIONS, FAILURE_WORDS, proofWords } from "../lib/words";
+import { ATTEMPTS_UNAVAILABLE, CLIENT_WORDS, FAILURE_OPTIONS, FAILURE_WORDS, PROOFS_UNAVAILABLE, proofWords } from "../lib/words";
 import { isLost, lostWords, usePendingChange } from "../lib/usePendingChange";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png"];
@@ -35,10 +35,11 @@ export function RecordOutcomePage() {
   const navigate = useNavigate();
   const toast = useToast();
   const wide = useWideTables();
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const { values, set } = useListParams({ outcome: "delivered" });
   const task = workspace.data?.tasks.find((t) => t.orderReference === reference) ?? null;
-  const change = usePendingChange(`package:${task?.id ?? reference}`);
+  const packageId = task?.id ?? workspace.data?.attempts.find((a) => a.orderReference === reference)?.packageId;
+  const change = usePendingChange(`package:${packageId ?? reference}`);
   const attempt = workspace.data?.attempts.find((a) => a.id === task?.activeAttemptId) ?? null;
   const proofs = useMemo(() => attempt?.proofs ?? [], [attempt]);
 
@@ -47,7 +48,7 @@ export function RecordOutcomePage() {
   const [saving, setSaving] = useState<ProofType | null>(null);
   const [boxError, setBoxError] = useState<{ type: ProofType; text: string } | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [preview, setPreview] = useState<Proof | null>(null);
+  const [previewID, setPreviewID] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"delivered" | "failed" | null>(null);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
@@ -64,11 +65,18 @@ export function RecordOutcomePage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [typed]);
 
-  const back = <BackLink to={`/delivery/deliveries/${reference}`}>Back to order {reference}</BackLink>;
+  const back = <BackLink to={`/delivery/deliveries/${reference}`} className="max-w-full whitespace-normal! [overflow-wrap:anywhere]">Back to order {reference}</BackLink>;
   if (workspace.status === "loading") return <PageLoading title="Record outcome" back={back} />;
   if (workspace.status === "error" || !workspace.data) return <LoadFailed title="Record outcome" message={workspace.message} onRetry={workspace.reload} back={back} />;
+  if (!workspace.data.capabilities.attempts)
+    return <Refused title="Record outcome" back={back} message={ATTEMPTS_UNAVAILABLE} sentence="You can still view your deliveries and their history." action={{ to: "/delivery/deliveries", label: "Back to my deliveries" }} />;
   if (!task || !(task.canDeliver || task.canFail))
-    return <Refused title="Record outcome" back={back} message={`No delivery of order ${reference} is on the way with you.`} sentence="An outcome is recorded only for a delivery you started. Start it on My deliveries first." action={{ to: "/delivery/deliveries", label: "Back to my deliveries" }} />;
+    return (
+      <>
+        <Refused title="Record outcome" back={back} message={`No delivery of order ${reference} is on the way with you.`} sentence="An outcome is recorded only for a delivery you started. Start it on My deliveries first." action={{ to: "/delivery/deliveries", label: "Back to my deliveries" }} />
+        {change.pending && <LostAnswer pending={change.pending} onRetry={change.retry} />}
+      </>
+    );
 
   const t: Task = task;
   const blocked = change.pending ? "Retry the last change first." : null;
@@ -77,13 +85,17 @@ export function RecordOutcomePage() {
   const photo = current("PHOTO");
   const selected = [signature, photo].filter((p): p is Proof => p !== null).map((p) => p.id);
   const earlier = proofs.filter((p) => !selected.includes(p.id));
-  const limitMB = Math.round(SETTINGS.photoLimitBytes / 1_048_576);
+  const preview = proofs.find((p) => p.id === previewID && p.url);
+  const limitBytes = workspace.data.settings.photoLimitBytes;
+  const limitMB = Math.round(limitBytes / 1_048_576);
+  const proofBlocked = workspace.data.capabilities.proofs ? blocked : PROOFS_UNAVAILABLE;
 
   const capture = async (type: ProofType, file: File) => {
+    if (proofBlocked) return;
     setBoxError(null);
     setSaved(null);
     if (!IMAGE_TYPES.includes(file.type)) return setBoxError({ type, text: "Choose a JPEG or PNG picture." });
-    if (file.size > SETTINGS.photoLimitBytes) return setBoxError({ type, text: `Choose a picture no larger than ${limitMB} MB.` });
+    if (file.size > limitBytes) return setBoxError({ type, text: `Choose a picture no larger than ${limitMB} MB.` });
     setSaving(type);
     await change.run({
       what: `the ${proofWords(type).toLowerCase()} of order ${t.orderReference}`,
@@ -105,6 +117,7 @@ export function RecordOutcomePage() {
     const result = await change.run({
       what: `the outcome of order ${t.orderReference}`,
       retryLabel: "Retry the outcome",
+      confirmation: outcome,
       send: (id) => recordOutcome(t.id, input, id),
       after: (answer) => {
         if (!answer.ok) return;
@@ -178,7 +191,7 @@ export function RecordOutcomePage() {
                       image={signature ? { url: signature.url ?? "", time: signature.createdAt } : null}
                       busy={saving === "SIGNATURE"}
                       error={boxError?.type === "SIGNATURE" ? boxError.text : null}
-                      blockedReason={blocked}
+                      blockedReason={proofBlocked}
                       onCapture={(file) => void capture("SIGNATURE", file)}
                       onRemove={() => setPick((now) => ({ ...now, SIGNATURE: null }))}
                     />
@@ -189,7 +202,7 @@ export function RecordOutcomePage() {
                       image={photo ? { url: photo.url ?? "", time: photo.createdAt } : null}
                       busy={saving === "PHOTO"}
                       error={boxError?.type === "PHOTO" ? boxError.text : null}
-                      blockedReason={blocked}
+                      blockedReason={proofBlocked}
                       onCapture={(file) => void capture("PHOTO", file)}
                       onRemove={() => setPick((now) => ({ ...now, PHOTO: null }))}
                     />
@@ -208,7 +221,7 @@ export function RecordOutcomePage() {
                               {proofWords(p.type)}, saved <TimeText time={p.createdAt} />
                             </span>
                             <span className="flex gap-2">
-                              <Button small level="quiet" onClick={() => setPreview(p)} aria-label={`Show the ${proofWords(p.type).toLowerCase()} saved at ${formatClock(p.createdAt)}`}>
+                              <Button small level="quiet" onClick={() => setPreviewID(p.id)} aria-label={`Show the ${proofWords(p.type).toLowerCase()} saved at ${formatClock(p.createdAt)}`}>
                                 Show
                               </Button>
                               <Button small onClick={() => setPick((now) => ({ ...now, [p.type]: p.id }))} aria-label={`Use this ${proofWords(p.type).toLowerCase()}, saved at ${formatClock(p.createdAt)}`}>
@@ -296,7 +309,7 @@ export function RecordOutcomePage() {
           </ul>
         </ConfirmDialog>
       )}
-      {preview && <ProofWindow proof={preview} onClose={() => setPreview(null)} />}
+      {preview && <ProofWindow proof={preview} onClose={() => setPreviewID(null)} />}
     </>
   );
 }

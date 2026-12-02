@@ -180,7 +180,8 @@ file it was read from.
 | Delivery Worker | Finished and checked 2026-12-01 by the controlling chat: build passes; `tests/flows_delivery.py` 97 of 97 at 1440 and 98 of 98 at 390 px; Warehouse 113 of 113 and 111 of 111, Client 68 of 68 at both widths still pass |
 
 All three systems are redesigned. The next step is the Codex migration, one system at a time in the order
-Client, Warehouse, Delivery, each from its file in `migration/`.
+Client, Delivery, Warehouse (changed 2026-12-01, Section 8), each from its file in `migration/`. The Client preview
+is built (`GrandProject/ClientMigrationPreview/`, waiting for sign-off); the Delivery one is next.
 
 ## 8. Decisions taken after the chats
 
@@ -192,3 +193,5 @@ Client, Warehouse, Delivery, each from its file in `migration/`.
 | 2026-12-01 | Codex (Client review): which backend the 18093 preview uses | The Integration backend and schema (`integration/lms-20261122`) with the Admin and shared React build of `admin-react-preview` cherry-picked on top, in a new clone `GrandProject/ClientMigrationPreview/`, branch `client-react-preview`. `admin-react-preview` has no Client backend. `CLIENT_MIGRATION_FOR_CODEX.md` Part 8.1 |
 | 2026-12-01 | Codex (Client review): a signed-out old bookmark | Sign-in lands on the Overview; the old address forwards when opened again. The backend turns off the saved-request cache on purpose, and every role behaves the same. Part 8.2 |
 | 2026-12-01 | Codex (Client review): coming back from the hosted payment page while Stripe is off in the preview | Built now: an absolute return address without `#` (`/client/redesign/payment-return.html`), a pending order reference kept in the tab, and the Pay page checks the order every 3 s for 2 minutes. Tested by hand-written entries (TC-C09); a real Stripe Sandbox run is left for the team. Part 8.3 |
+| 2026-12-01 | Codex (Delivery review): where the 18095 preview starts, with the Warehouse migration not started and the Client sign-off open | Branch `delivery-react-preview` from `client-react-preview` at `56c5fdb`, in a local clone `GrandProject/DeliveryMigrationPreview/`. The migration order is now Client, Delivery, Warehouse; the Warehouse migration later starts from `delivery-react-preview`. `DELIVERY_MIGRATION_FOR_CODEX.md` Part 8.1 |
+| 2026-12-01 | Codex (Delivery review): lists with two and three packages for TC-D03 and TC-D04, and who gets the replacement list | Seeded in the preview database only: packages reach "ready" through the real pages, and the script writes only the list rows `createList` writes; the backend assigns them. The replacement list follows the workload rule and can go back to the closing worker, so TC-D03 is corrected. Whether to leave that worker out is the Delivery owner's call. Part 8.2 |

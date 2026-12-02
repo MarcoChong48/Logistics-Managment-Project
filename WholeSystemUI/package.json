@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "build:preview:client": "tsc --noEmit -p tsconfig.json && vite build --base /client/redesign/ --mode live && node scripts/stage-client-preview.mjs",
+    "build:preview:delivery": "tsc --noEmit -p tsconfig.json && vite build --base /delivery/redesign/ --mode live && node scripts/stage-delivery-preview.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "preview": "vite preview"
   },

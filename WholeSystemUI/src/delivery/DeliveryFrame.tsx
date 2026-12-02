@@ -6,15 +6,17 @@ import { Bell, FlaskConical, History, Home, PackageCheck, Plug, Truck, Undo2 } f
 import { RoleFrame, type MenuGroup } from "../shared/components/Frame";
 import { MenuToday } from "../shared/components/QueuePanel";
 import { db } from "../sample/store";
-import { useLoad } from "../shared/lib/useLoad";
+import { DELIVERY_LIVE } from "../shared/liveMode";
 import { startOfToday } from "../shared/lib/clock";
-import { readWorkspace } from "./api/delivery";
+import { useDeliveryWorkspace } from "./lib/useDeliveryWorkspace";
 import { countsOf } from "./lib/words";
+import "./live.css";
 
 const ICON = "size-[18px] shrink-0";
 
 export function DeliveryFrame() {
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
+  const showTestTools = !DELIVERY_LIVE && db.testModeIsEnabled;
   const counts = workspace.data ? countsOf(workspace.data, startOfToday()) : null;
   const pickup = counts?.pickup ?? 0;
   const deliveries = counts?.deliveries ?? 0;
@@ -39,9 +41,9 @@ export function DeliveryFrame() {
           { to: "/delivery/integrations", label: "Decisions and integrations", icon: <Plug aria-hidden="true" className={ICON} /> },
         ],
       },
-      ...(db.testModeIsEnabled ? [{ label: "Testing", entries: [{ to: "/delivery/test-tools", label: "Test tools", icon: <FlaskConical aria-hidden="true" className={ICON} /> }] }] : []),
+      ...(showTestTools ? [{ label: "Testing", entries: [{ to: "/delivery/test-tools", label: "Test tools", icon: <FlaskConical aria-hidden="true" className={ICON} /> }] }] : []),
     ],
-    [pickup, deliveries, returns],
+    [pickup, deliveries, returns, showTestTools],
   );
 
   const delivered = counts?.deliveredToday ?? 0;

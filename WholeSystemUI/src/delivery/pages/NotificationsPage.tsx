@@ -9,10 +9,9 @@ import { AllClear, Button, EmptyState, Flag, Note, PageHeader, Slip, SlipHeader,
 import { NoticeList } from "../../shared/components/NoticeList";
 import { Pager } from "../../shared/components/Pager";
 import { CheckboxField } from "../../shared/components/form";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
 import { plural } from "../../shared/lib/format";
-import { readWorkspace } from "../api/delivery";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 import { reviewLine } from "../lib/words";
 import { keepCodes } from "../../shared/lib/keepCodes";
@@ -21,7 +20,7 @@ const PAGE = 20;
 const TITLES: Record<string, string> = { DELIVERED: "Delivered", DELIVERY_FAILED: "Delivery failed", SHIPPED: "Shipped", GENERAL: "Notice" };
 
 export function NotificationsPage() {
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const { values, set } = useListParams({ show: "all", page: "1" });
   const location = useLocation();
 
@@ -73,7 +72,7 @@ export function NotificationsPage() {
             <NoticeList
               label="Notices"
               rows={shown.slice((page - 1) * PAGE, page * PAGE).map((n) => {
-                const order = /ORD-[A-Z0-9-]*[A-Z0-9]/.exec(n.message)?.[0] ?? null;
+                const order = /\bORD-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/i.exec(n.message)?.[0] ?? null;
                 return { id: n.id, title: TITLES[n.type] ?? "Notice", text: keepCodes(n.message), time: n.createdAt, isRead: n.read, link: order ? { to: `/delivery/deliveries/${order}`, label: `Open order ${order}` } : null };
               })}
             />

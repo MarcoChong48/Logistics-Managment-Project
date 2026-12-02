@@ -8,12 +8,12 @@ import { Button, ButtonLink } from "../../shared/components/ui";
 import { ScanBox, type ScanAnswer } from "../../shared/components/ScanBox";
 import { CameraScanWindow } from "../../shared/components/CameraScanWindow";
 import { claimList, readWorkspace } from "../api/delivery";
-import { listName, normaliseCode } from "../lib/words";
+import { listName, normaliseCode, PICKUP_UNAVAILABLE } from "../lib/words";
 import { anyPending, usePendingChange } from "../lib/usePendingChange";
 import { useTouchScreen } from "../lib/useTouch";
 import { LostAnswer } from "./LostAnswer";
 
-export function ClaimBox({ openCamera = false, focusField = false, showLink = true, fieldRef }: { openCamera?: boolean; focusField?: boolean; showLink?: boolean; fieldRef?: Ref<HTMLInputElement> }) {
+export function ClaimBox({ openCamera = false, focusField = false, showLink = true, fieldRef, unavailable = false }: { openCamera?: boolean; focusField?: boolean; showLink?: boolean; fieldRef?: Ref<HTMLInputElement>; unavailable?: boolean }) {
   const touch = useTouchScreen();
   const claim = usePendingChange("claim");
   const [answer, setAnswer] = useState<ScanAnswer | null>(null);
@@ -23,6 +23,7 @@ export function ClaimBox({ openCamera = false, focusField = false, showLink = tr
 
   // "Claim pickup list N" on the Overview leads here: the camera on a touch screen, the field with a mouse.
   useEffect(() => {
+    if (unavailable) return;
     if (openCamera && touch) setCamera(true);
     else if (focusField || openCamera) {
       ownRef.current?.scrollIntoView({ block: "center" });
@@ -39,6 +40,7 @@ export function ClaimBox({ openCamera = false, focusField = false, showLink = tr
   };
 
   const check = async (raw: string) => {
+    if (unavailable || anyPending()) return;
     const code = normaliseCode(raw);
     setClaimed(null);
     setAnswer({ kind: "information", text: "Checking the list code…" });
@@ -61,7 +63,7 @@ export function ClaimBox({ openCamera = false, focusField = false, showLink = tr
     });
   };
 
-  const blockedReason = claim.pending ? "Retry the last claim first." : anyPending() ? "Retry the last change first." : undefined;
+  const blockedReason = unavailable ? PICKUP_UNAVAILABLE : claim.pending ? "Retry the last claim first." : anyPending() ? "Retry the last change first." : undefined;
   const cameraButton = (
     <Button level={touch ? "main" : "secondary"} className={touch ? "w-full" : "self-start"} icon={<Camera aria-hidden="true" className="size-4" />} onClick={() => setCamera(true)} blocked={Boolean(blockedReason || claim.pending)}>
       Scan with camera
@@ -89,7 +91,7 @@ export function ClaimBox({ openCamera = false, focusField = false, showLink = tr
         }
       />
       {!touch && cameraButton}
-      {camera && (
+      {camera && !unavailable && (
         <CameraScanWindow
           title="Scan the list QR"
           returnFocus={() => ownRef.current}

@@ -71,8 +71,10 @@ are inside `GrandProject/Integration/` (a copy of `integration/lms-20261122`); `
 6. **Side-by-side preview first.** Review on its own local port and database: **port 18094**, Compose project
    **`lms-warehouse-redesign-preview`**, its own session cookie (`LMS_WAREHOUSE_PREVIEW_SESSION`), Stripe
    disabled, profile `delivery-full` on (the pickup-list endpoints need it) and `admintest` on (fixtures, Part 7).
-   The current entry points (`/warehouse/*.html`) are switched only after sign-off. Start from the branch that
-   holds the accepted Client migration (or `admin-react-preview` if the Client one is not accepted yet).
+   The current entry points (`/warehouse/*.html`) are switched only after sign-off. Start from branch
+   `delivery-react-preview` (it holds the Client and Delivery migrations; decided 2026-12-01,
+   `DELIVERY_MIGRATION_FOR_CODEX.md` Part 8.1), in a new local clone of `GrandProject/DeliveryMigrationPreview/`.
+   `admin-react-preview` alone has no Warehouse backend and is never the starting point.
 7. **Old addresses keep working.** As the Admin preview did with `legacy-admin-entry.js`, each old Warehouse page
    file becomes a small entry page that forwards to the new route with the same meaning (Part 3).
 8. **Nothing private.** The Warehouse rows hold no client name, address or phone (`WarehouseOrderRow.java`

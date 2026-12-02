@@ -130,6 +130,22 @@ ROLES = {
             ("25-pickup-with-closed-list", "#/delivery/pickup", "dl_driver_04"),
         ],
     },
+    "delivery-live": {
+        "start": "/delivery/overview",
+        "nav": "Delivery pages",
+        "pages": [
+            ("01-login", LIVE_LOGIN, None),
+            ("02-overview", "#/delivery/overview", "driver"),
+            ("03-pickup", "#/delivery/pickup", "driver"),
+            ("05-my-deliveries", "#/delivery/deliveries", "driver"),
+            ("08-returns", "#/delivery/returns", "driver"),
+            ("09-attempt-history", "#/delivery/history", "driver"),
+            ("10-notifications", "#/delivery/notifications", "driver"),
+            ("11-decisions-and-integrations", "#/delivery/integrations", "driver"),
+            ("12-test-tools-unavailable", "#/delivery/test-tools", "driver"),
+            ("13-not-found", "#/delivery/nowhere", "driver"),
+        ],
+    },
 }
 
 

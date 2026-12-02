@@ -9,6 +9,7 @@ export type AttemptOutcome = "IN_PROGRESS" | "DELIVERED" | "FAILED";
 export type ProofType = "PHOTO" | "SIGNATURE";
 export type FailureReason = "CLIENT_NOT_HOME" | "WRONG_ADDRESS" | "CLIENT_REFUSED" | "UNABLE_TO_CONTACT" | "OTHER";
 export type ProblemReason = "VEHICLE_FULL" | "PACKAGING_DAMAGED" | "GOODS_DAMAGED" | "OTHER";
+export const ANSWER_LOST = "ANSWER_LOST";
 
 export interface WorkspaceUser {
   id: string;

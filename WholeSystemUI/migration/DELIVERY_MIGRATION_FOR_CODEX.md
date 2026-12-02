@@ -1,6 +1,7 @@
 # Delivery migration for Codex: the new Delivery Worker pages on the live backend
 
-Written 2026-11-23 by the Delivery redesign chat. It builds on the Warehouse migration
+Written 2026-11-23 by the Delivery redesign chat. Part 8 (answers to Codex's first review) and the lines it
+corrects were added 2026-12-01; the Delivery migration now runs before the Warehouse one (Part 8.1). It builds on the Warehouse migration
 (`migration/WAREHOUSE_MIGRATION_FOR_CODEX.md`), which builds on the Client migration
 (`migration/CLIENT_MIGRATION_FOR_CODEX.md`), which builds on the Admin migration (`GrandProject/AdminMigrationPreview/`,
 branch `admin-react-preview`: `ADMIN_UI_PREVIEW.md`, `frontend/scripts/stage-spring-preview.mjs`,
@@ -75,7 +76,8 @@ names the file it was read from. Paths starting with `Integration/` are inside `
    profile `delivery-full` on (every write endpoint of Part 4 needs it) with the Delivery overlay
    (`Integration/compose.delivery-integration.yaml`: migration 07 and the private proof volume), and `admintest` on
    (fixtures, Part 7). The current entry point (`/delivery/index.html`) is switched only after sign-off. Start from
-   the branch that holds the accepted Warehouse migration (or the Client one, or `admin-react-preview`, in that order).
+   branch `client-react-preview` at `56c5fdb` in a new local clone (Part 8.1). `admin-react-preview` alone has no
+   Delivery backend and is never the starting point.
 7. **Old address keeps working.** The current Delivery pages are one file with hash views (`index.html#overview`,
    `#pickup`, `#deliveries`, `#delivery-detail/{packageId}`, `#record-outcome/{packageId}`, `#returns`, `#history`,
    `#notifications`, `#integrations`). As the Admin preview did with `legacy-admin-entry.js`, `index.html` becomes a
@@ -302,8 +304,10 @@ docker compose -p lms-delivery-redesign-preview -f compose.yaml -f compose.deliv
 Migrations 07 and 08 must be applied (`Integration/docs/integration/README.md`). Fixtures: as Admin with Test tools,
 `sample-order-set`, `picking-order`, `held-package` (a package held by a Delivery Worker) and `failed-delivery-case`;
 create the Delivery Worker accounts `demo-driver` and `demo-driver-2` and the Warehouse Worker `demo-picker` in Admin
-Users, and complete each first-login password change. Pack an order and create its pickup list as `demo-picker`
-(Warehouse migration TC-W05); the list is assigned to the Delivery Worker with the fewest lists.
+Users, and complete each first-login password change. Pick and pack orders as `demo-picker` on the current
+Warehouse pages (`/warehouse/...`; the Warehouse React pages are not migrated yet) and create single-package lists
+with their "Create pickup list"; each list is assigned by the workload rule of Part 8.2. The lists with two and
+three packages that TC-D03 and TC-D04 need are seeded as Part 8.2 says.
 
 ### 7.3 Manual test cases
 
@@ -338,7 +342,9 @@ says it is already yours. The camera window shows the back camera and reads the 
 **Expected result.** The foreign package is refused ("… is not on pickup list N …"). The lost answer offers "Retry the
 same scan" and blocks "Close list" with "Retry the last change first."; the retry collects once (one `PICKED_UP`
 custody event, one `PICKUP` stock movement per item, order `SHIPPED`, the client gets a `SHIPPED` notification). Close list lists what changes and answers "Pickup list N is closed. Pickup list M holds the packages
-that were left."; list M is assigned to another worker when one exists.
+that were left."; list M holds only the "Vehicle full" package and is assigned by the workload rule (Part 8.2):
+the active Delivery Worker with the fewest lists not closed, ties to the lower user ID. The closing worker is not
+left out, so list M can come back to them. Record both workers' list counts just before closing.
 
 #### TC-D04 · Start, proof, delivered
 1. On My deliveries choose "Start delivery" for the collected order and confirm. Open "Record outcome".
@@ -385,10 +391,10 @@ the capture boxes are full width on the phone; every button and link is at least
 
 ### 7.4 Scripts of `tests/` against the preview
 
-- `python tests/a11y_scan.py delivery 1440 900` and `python tests/screenshots.py delivery 390 844 <folder>` with
-  `LMS_UI_BASE=http://127.0.0.1:18095/delivery/redesign/index.html`, after adding a `delivery-live` entry to
-  `tests/roles.py` with the preview's accounts, list numbers and order references (the sample references such as
-  `ORD-10247` exist only in the stand-in). Log in on the live site goes through `/shared/shared-login.html`.
+- `python tests/flows_delivery_live.py --visual-only` runs the accessibility and screenshot checks at 390 and
+  1440 px using the `delivery-live` role. It signs in through `/shared/shared-login.html` and finds list and order
+  references in the authorized workspace. Run without `--visual-only` on fresh disposable fixtures for the live
+  workflow. See the [Delivery preview record](../../DELIVERY_UI_PREVIEW.md) for setup and fixture references.
 - `tests/flows_delivery.py` checks the stand-in end to end (it uses the stand-in's test tools); run it with `npm run
   dev` before and after the adapter work to prove the pages did not change. `tests/flows_client.py` and
   `tests/flows_warehouse.py` must still pass.
@@ -402,3 +408,72 @@ the capture boxes are full width on the phone; every button and link is at least
 3. The accessibility scan and the screenshot check report no problems at 390 and 1440 px on the preview.
 4. Then switch: `SharedStartPageRule` `DELIVERY_WORKER` → `/delivery/redesign/index.html#/delivery/overview`; replace
    the old `index.html` with the forwarding entry; keep the old `assets/` one release for rollback.
+
+---
+
+## 8. Answers to Codex's first review (2026-12-01)
+
+Codex's read-only review asked two questions. These answers are final. The lines they correct (the opening note,
+Part 2 item 6, Part 7.2 fixtures, TC-D03, and Part 2 item 6 of `WAREHOUSE_MIGRATION_FOR_CODEX.md`) already match.
+
+### 8.1 Where the 18095 preview starts
+
+**Yes: branch from `client-react-preview` at `56c5fdb`.** It holds the Integration backend (with the Delivery code,
+database files 07 and 08 and the `delivery-full` profile), the Admin and shared React pages, and the shared HTTP
+layer that Part 2 item 2 reuses. The Warehouse migration has not started, so the order is now Client, Delivery,
+Warehouse. The open Client sign-off does not block a preview.
+
+1. `client-react-preview` exists only in `GrandProject/ClientMigrationPreview/` (it is not on GitHub). Make a local
+   clone of that folder at `GrandProject/DeliveryMigrationPreview/`, create branch `delivery-react-preview` at
+   `56c5fdb`, and set its `origin` to the GitHub address `ClientMigrationPreview` uses. Leave
+   `ClientMigrationPreview` and its 18093 preview untouched.
+2. Change Client files only where the Delivery work shares them (`src/shared/api/http.ts` gains `postForm`,
+   `package.json` a script, `tests/roles.py` an entry), and only by adding. `tests/flows_client.py` still passes.
+3. If `client-react-preview` gets commits during its sign-off, merge them into `delivery-react-preview` (merge, not
+   rebase).
+4. Each system keeps its own sign-off and cutover. The Client cuts over first; the Delivery cutover follows, because
+   this branch carries the Client work.
+5. The Warehouse migration later starts from `delivery-react-preview` (its file's Part 2 item 6 now says so).
+6. Commit on the branch; push only when the owner says so.
+
+### 8.2 Lists with two and three packages, and the replacement list
+
+**Yes: seed them in the isolated preview database, in the narrow way below, and check the replacement list against
+the backend's workload rule.**
+
+Why seeding is needed: the live backend makes a pickup list for one package only
+(`WarehousePickupListService.createLocked` calls `DeliveryPickupService.createList(actor, List.of(packageId), null)`).
+Lists with several packages are a Warehouse GAP, and no Admin test tool makes an open, ready list with several packages.
+
+1. Bring every package to "ready for pickup" through the real paths: Admin test tools for paid orders, then
+   `demo-picker` picks and confirms packing on the current Warehouse pages. Do not press "Create pickup list" for
+   these orders. No order, payment, package or stock row is written by hand.
+2. Write by hand only what `DeliveryPickupService.createList` writes, in one transaction: one `pickup_list` row
+   (`list_qr_code` `PL-` plus a random UUID, `created_by_worker_id` = `demo-picker`, `status` `OPEN`,
+   `assigned_to_delivery_user_id` NULL) and one `pickup_list_item` row per package (`collection_outcome` left at its
+   default, `PENDING`). Before inserting, check each package against the conditions of
+   `WarehousePickupListService.createLocked` (order `READY_FOR_PICKUP`, picking task `PACKED` with
+   `confirm_packing_time`, custody `WAREHOUSE` with no handler, no hold, no return receipt, a delivery detail, on no
+   list that is not closed, and the held payment `FulfillmentEligibility.heldPayment` requires). Stop on any failure.
+3. Never set `assigned_to_delivery_user_id` or `claimed_by_delivery_user_id` by hand. The backend assigns new lists
+   on the next workspace read (`DeliveryWorkspaceService` line 44 calls `refreshAssignments`). Record which worker
+   each list went to and run the case as that worker; seed the lists one at a time if that helps them land where
+   the cases need them.
+4. Seed one list with two packages (TC-D03 step 2) and one with three (TC-D04, the camera's "1 of 3 collected").
+   The script prints each list's number, list QR and package QR codes for the test record.
+5. Keep the script at `preview-fixtures/delivery-multi-package-lists.sql` in the branch, outside `backend/` and
+   `database/` so it never runs on a real database. Run it only through
+   `docker compose -p lms-delivery-redesign-preview ... exec db psql`, and name it in the preview record with the
+   list numbers used.
+
+The workload rule (`DeliveryPickupService.assignOpenLists`): each open list that nobody has claimed or been given
+goes, oldest first, to the active Delivery Worker with the fewest lists that are not closed (claimed or assigned),
+ties to the lower user ID. "Close list" closes the list first, then makes the replacement with
+`createList(list.createdBy(), eligible, null)`. The replacement holds only packages that are still ready (a "Vehicle
+full" package; a package with a hold stays out), and the closing worker is **not** left out, so it can come back to
+them. TC-D03 used to say it goes to another worker; that line is corrected. Check the assignee against both
+workers' list counts recorded just before closing.
+
+For the Delivery owner, not this migration: `assignOpenLists` can already leave a worker out (`skipWorker`), but
+`closeList` passes `null`. If the team wants a "Vehicle full" package to go to a different worker, that is a backend
+change; PROJECT_DETAILS only says the package is released "for another list".

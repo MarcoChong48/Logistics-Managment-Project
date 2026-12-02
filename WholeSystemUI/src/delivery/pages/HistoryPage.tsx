@@ -2,22 +2,21 @@
 // and the outcome and proof filters in the address, 20 a page; then the summaries kept after the retention period.
 // A proof picture is shown only while its attempt is on the way.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { History, Search } from "lucide-react";
 import { Button, CellMain, CellSub, EmptyState, Note, PageHeader, Slip, SlipHeader, SlipStrip, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
 import { DataTable, type Column } from "../../shared/components/DataTable";
 import { Pager } from "../../shared/components/Pager";
 import { SelectBox, inputClass } from "../../shared/components/form";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
 import { formatClock } from "../../shared/lib/format";
 import { hidePrivateValue } from "../../shared/lib/privacy";
 import { cn } from "../../shared/lib/cn";
-import { readWorkspace } from "../api/delivery";
-import type { Attempt, Proof, RetainedSummary } from "../api/types";
+import type { Attempt, RetainedSummary } from "../api/types";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 import { ProofWindow } from "../components/ProofWindow";
-import { FAILURE_WORDS, proofWords } from "../lib/words";
+import { FAILURE_WORDS, isCodeSearch, proofWords } from "../lib/words";
 
 const PAGE = 20;
 const OUTCOMES = [
@@ -34,16 +33,24 @@ const PROOFS = [
 ];
 
 export function HistoryPage() {
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const { values, set, clear } = useListParams({ q: "", outcome: "ALL", proof: "ALL", page: "1" });
-  const [preview, setPreview] = useState<Proof | null>(null);
+  const [localSearch, setLocalSearch] = useState("");
+  const [previewID, setPreviewID] = useState<string | null>(null);
+  const urlSearch = isCodeSearch(values.q) ? values.q : "";
+  const search = urlSearch || localSearch;
+
+  useEffect(() => {
+    if (values.q && !urlSearch) set({ q: "", page: values.page });
+  }, [set, urlSearch, values.page, values.q]);
 
   if (workspace.status === "loading") return <PageLoading title="Attempt history" />;
   if (workspace.status === "error" || !workspace.data) return <LoadFailed title="Attempt history" message={workspace.message} onRetry={workspace.reload} />;
 
   const ws = workspace.data;
-  const query = values.q.trim().toLowerCase();
+  const query = search.trim().toLowerCase();
   const all = ws.attempts;
+  const preview = previewID ? all.flatMap((attempt) => attempt.proofs).find((proof) => proof.id === previewID && proof.url) : null;
   const rows = all.filter((a) => {
     if (values.outcome !== "ALL" && a.outcome !== values.outcome) return false;
     if (values.proof === "NONE" && a.proofs.length > 0) return false;
@@ -108,7 +115,7 @@ export function HistoryPage() {
                   {proofWords(p.type)}, <span className="tabular">{formatClock(p.createdAt)}</span>
                 </span>
                 {p.url ? (
-                  <Button small level="quiet" className="-mx-2" onClick={() => setPreview(p)} aria-label={`Show the ${proofWords(p.type).toLowerCase()} of attempt ${a.id}`}>
+                  <Button small level="quiet" className="-mx-2" onClick={() => setPreviewID(p.id)} aria-label={`Show the ${proofWords(p.type).toLowerCase()} of attempt ${a.id}`}>
                     Show
                   </Button>
                 ) : (
@@ -139,7 +146,12 @@ export function HistoryPage() {
             <label className="relative block min-w-0 md:w-[300px]">
               <span className="sr-only">Search attempt history</span>
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
-              <input type="search" name="search" autoComplete="off" spellCheck={false} placeholder="Search order, package or attempt…" value={values.q} onChange={(e) => set({ q: e.target.value })} className={cn(inputClass, "pl-9")} />
+              <input type="search" name="search" autoComplete="off" spellCheck={false} placeholder="Search order, package or attempt…" value={search} onChange={(event) => {
+                const input = event.target.value;
+                const code = isCodeSearch(input);
+                setLocalSearch(code ? "" : input);
+                set({ q: code ? input : "" });
+              }} className={cn(inputClass, "pl-9")} />
             </label>
             <div className="grid grid-cols-2 gap-3 md:flex">
               <div className="flex flex-col gap-1">
@@ -156,7 +168,10 @@ export function HistoryPage() {
               </div>
             </div>
             {filtered && (
-              <Button level="quiet" className="self-start md:self-end" onClick={clear}>
+              <Button level="quiet" className="self-start md:self-end" onClick={() => {
+                setLocalSearch("");
+                clear();
+              }}>
                 Clear
               </Button>
             )}
@@ -186,7 +201,7 @@ export function HistoryPage() {
           </Slip>
         )}
       </div>
-      {preview && <ProofWindow proof={preview} onClose={() => setPreview(null)} />}
+      {preview && <ProofWindow proof={preview} onClose={() => setPreviewID(null)} />}
     </>
   );
 }

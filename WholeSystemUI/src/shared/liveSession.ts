@@ -144,7 +144,7 @@ function toSession(answer: SessionResponse): ClientSession | null {
   };
 }
 
-export function refreshLiveSession(): Promise<void> {
+export function refreshLiveSession(requiredRole: Role = "CLIENT"): Promise<void> {
   if (leaving) return Promise.resolve();
   if (check) return check;
   const started = generation;
@@ -158,7 +158,7 @@ export function refreshLiveSession(): Promise<void> {
         leaveLiveClient(ENDED_LOGIN_PAGE);
       } else if (session.mustChangePassword) {
         leaveLiveClient(LIVE_PASSWORD_PAGE);
-      } else if (session.role !== "CLIENT") {
+      } else if (session.role !== requiredRole) {
         leaveLiveClient(ACCESS_DENIED_PAGE);
       } else if (expected && (session.username !== expected.username || session.userID !== expected.userID)) {
         leaveLiveClient(ENDED_LOGIN_PAGE);

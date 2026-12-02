@@ -7,10 +7,9 @@ import { RefreshCw } from "lucide-react";
 import { Button, ButtonLink, Flag, Note, PageHeader, Slip, SlipBody, SlipHeader, StatusBadge, AllClear, Part } from "../../shared/components/ui";
 import { ClaimBox } from "../components/ClaimBox";
 import { ProgressCount } from "../../shared/components/ProgressCount";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { startOfToday } from "../../shared/lib/clock";
 import { formatTime, plural } from "../../shared/lib/format";
-import { readWorkspace } from "../api/delivery";
 import type { PickupListView } from "../api/types";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 import { collectedOn, countsOf, listLook, listName, waitingOn } from "../lib/words";
@@ -56,7 +55,7 @@ function ListRow({ list }: { list: PickupListView }) {
 }
 
 export function PickupPage() {
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const [params] = useSearchParams();
   const askedToClaim = params.get("claim") === "1";
 
@@ -84,7 +83,7 @@ export function PickupPage() {
         <Slip labelledBy="claimTitle">
           <SlipHeader title="Claim a pickup list" titleID="claimTitle" />
           <SlipBody className="flex flex-col gap-4">
-            <ClaimBox openCamera={askedToClaim} />
+            <ClaimBox openCamera={askedToClaim} unavailable={!ws.capabilities.pickup} />
             <Note>Claiming changes no order and no stock. Each package changes hands when you scan it on its list.</Note>
           </SlipBody>
         </Slip>

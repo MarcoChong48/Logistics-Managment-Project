@@ -28,6 +28,10 @@ public final class SharedStartPageRule {
     }
 
     static String sharedFindStartPage(SharedUserRole role, boolean clientPreviewEnabled) {
+        return sharedFindStartPage(role, clientPreviewEnabled, false);
+    }
+
+    static String sharedFindStartPage(SharedUserRole role, boolean clientPreviewEnabled, boolean deliveryPreviewEnabled) {
         // PLACEHOLDER OUTPUT PO-10
         // To: Client, Warehouse and Delivery owners.
         // What: The first page for each role after login.
@@ -36,7 +40,7 @@ public final class SharedStartPageRule {
             case ADMIN -> "/admin/admin-dashboard.html";
             case CLIENT -> clientPreviewEnabled ? "/client/redesign/index.html#/client/overview" : "/shared/shared-welcome.html";
             case WAREHOUSE_WORKER -> "/warehouse/warehouse-available-orders.html";
-            case DELIVERY_WORKER -> "/delivery/index.html";
+            case DELIVERY_WORKER -> deliveryPreviewEnabled ? "/delivery/redesign/index.html#/delivery/overview" : "/delivery/index.html";
         };
     }
 }

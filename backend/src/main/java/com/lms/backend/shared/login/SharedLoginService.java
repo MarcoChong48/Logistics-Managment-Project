@@ -352,7 +352,9 @@ public class SharedLoginService {
         }
         boolean clientPreviewEnabled = sharedViewSessionEnvironment.getProperty(
                 "lms.shared.client-preview-enabled", Boolean.class, false);
-        return SharedStartPageRule.sharedFindStartPage(role, clientPreviewEnabled);
+        boolean deliveryPreviewEnabled = sharedViewSessionEnvironment.getProperty(
+                "lms.shared.delivery-preview-enabled", Boolean.class, false);
+        return SharedStartPageRule.sharedFindStartPage(role, clientPreviewEnabled, deliveryPreviewEnabled);
     }
 
     /**

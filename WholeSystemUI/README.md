@@ -389,6 +389,9 @@ changes: `test-output/delivery/rerun/`.
 function map (every function of `src/delivery/api/delivery.ts` with its endpoint and source file, and the GAP list),
 the rules the live backend enforces, the test tools, and the review and cutover plan (preview on port 18095).
 
+See the [Delivery live preview record](../DELIVERY_UI_PREVIEW.md) for the local Spring setup, fixture references,
+browser checks, and cutover status.
+
 ### Decisions recorded by this chat
 
 - A pickup list is claimed only by the worker it is assigned to, by scanning its QR (the backend's Plan B, U-10);

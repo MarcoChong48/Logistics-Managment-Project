@@ -6,18 +6,17 @@ import { Link, useSearchParams } from "react-router";
 import { PackageCheck, RefreshCw, Truck, Undo2 } from "lucide-react";
 import { Button, Flag, InlineMessage, PageHeader, Slip, SlipHeader, StatusBadge, TextLink } from "../../shared/components/ui";
 import { QueuePanel, TodayBand } from "../../shared/components/QueuePanel";
-import { useLoad } from "../../shared/lib/useLoad";
+import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useWideWorkTables } from "../../shared/lib/useMediaQuery";
 import { now, startOfToday } from "../../shared/lib/clock";
 import { formatClock, plural } from "../../shared/lib/format";
-import { readWorkspace } from "../api/delivery";
 import { NextStepCard } from "../components/NextStepCard";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 import { countsOf, phaseOf, reviewLine, sortTasks, taskWord } from "../lib/words";
 
 export function OverviewPage() {
   const [loadedAt, setLoadedAt] = useState(() => now());
-  const workspace = useLoad(readWorkspace, []);
+  const workspace = useDeliveryWorkspace();
   const wide = useWideWorkTables();
   const [params] = useSearchParams();
   const done = params.get("done");
@@ -159,10 +158,10 @@ export function OverviewPage() {
                         <span className="block font-semibold">
                           Order <span className="whitespace-nowrap">{task.orderReference}</span>
                         </span>
-                        <span className="block text-small text-ink-muted">{phaseOf(task) === "reassigned" ? "Moved to another worker by an Admin" : (task.recipientName ?? task.qrCode)}</span>
+                        <span className="block text-small text-ink-muted">{phaseOf(task, ws.capabilities.attempts) === "reassigned" ? "Moved to another worker by an Admin" : (task.recipientName ?? task.qrCode)}</span>
                       </span>
                       <span className="flex items-center gap-2">
-                        {phaseOf(task) === "reassigned" && <Flag family="closed">Reassigned</Flag>}
+                        {phaseOf(task, ws.capabilities.attempts) === "reassigned" && <Flag family="closed">Reassigned</Flag>}
                         <StatusBadge word={taskWord(task)} />
                       </span>
                     </Link>
