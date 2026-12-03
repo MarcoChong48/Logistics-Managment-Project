@@ -4,6 +4,9 @@
 
 // ----- live records -----------------------------------------------------------------------------------------
 
+/** The stand-in uses numbers. The live adapter preserves Java long IDs as decimal strings. */
+export type WarehouseResourceId = number | string;
+
 /** WarehouseOrderRow: one order in a Warehouse list, without any client or delivery details. */
 export interface OrderRow {
   orderReference: string;
@@ -28,7 +31,7 @@ export interface OrderList {
 
 /** WarehouseTaskLine */
 export interface TaskLine {
-  orderItemID: number;
+  orderItemID: WarehouseResourceId;
   sku: string;
   productName: string;
   orderedQuantity: number;
@@ -84,7 +87,7 @@ export interface ActivityRow {
   /** ACCEPTED, REVERSED, PACKED, REJECTED (scan log); CREATED, READY_FOR_PICKING, PICKING_STARTED, PACKED (order timeline) */
   kind: string;
   text: string;
-  /** stand-in: the scanned text, for "Last scans" (live: the code is read from the text). */
+  /** The identifier used in "Last scans". The live adapter supplies only a recognised code. */
   scanned?: string;
 }
 
@@ -105,7 +108,7 @@ export interface OrderView {
 
 /** WarehouseNotificationRow */
 export interface NoticeRow {
-  notificationID: number;
+  notificationID: WarehouseResourceId;
   type: string;
   message: string;
   createdTime: number;

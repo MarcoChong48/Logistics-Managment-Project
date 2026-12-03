@@ -8,7 +8,7 @@ import { ProgressCount } from "../../shared/components/ProgressCount";
 import { BackLink, Button, CellSub, FactList, PageHeader, Slip, SlipBody, SlipHeader, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
 import { useLoad } from "../../shared/lib/useLoad";
 import { plural } from "../../shared/lib/format";
-import { readPickupList } from "../api/warehouse";
+import { connected, NOT_CONNECTED, readPickupList } from "../api/warehouse";
 import type { ListPackage } from "../api/types";
 import { LoadFailed, PageLoading, Refused } from "../components/PageStates";
 import { Printer } from "lucide-react";
@@ -20,6 +20,7 @@ export function PickupListPage() {
   const back = <BackLink to="/warehouse/pickup-lists">Back to pickup lists</BackLink>;
   const title = `Pickup list ${Number.isFinite(listID) ? listID : ""}`;
 
+  if (!connected.pickupListsPage) return <PageHeader title="Pickup list" back={back} count={NOT_CONNECTED} />;
   if (loaded.status === "loading") return <PageLoading title={title} back={back} />;
   if (loaded.code === 404) return <Refused title={title} back={back} message={loaded.message} sentence="Open the list from Pickup lists." action={{ to: "/warehouse/pickup-lists", label: "Open pickup lists" }} />;
   if (loaded.status === "error" || !loaded.data) return <LoadFailed title={title} back={back} message={loaded.message} onRetry={loaded.reload} />;

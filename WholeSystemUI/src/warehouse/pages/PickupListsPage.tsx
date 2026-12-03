@@ -1,7 +1,7 @@
 // Pickup lists (work page, MASTER 11.1 and 19.3; PROJECT_DETAILS 9): choose packed packages and create a list a
 // Delivery Worker can claim, settle the packages a Delivery Worker could not collect, and follow the lists.
 // GAP: the live backend creates one list per order from the picking task; this page needs the endpoints of
-// migration Part 4.6.
+// migration Part 4.4.
 
 import { useMemo, useState } from "react";
 import { Truck } from "lucide-react";
@@ -35,6 +35,7 @@ export function PickupListsPage() {
   const ready = useMemo(() => work.data?.ready ?? [], [work.data]);
   const chosenReady = ready.filter((p) => chosen.has(p.packageID));
 
+  if (!connected.pickupListsPage) return <PageHeader title="Pickup lists" count={NOT_CONNECTED} />;
   if (work.status === "loading") return <PageLoading title="Pickup lists" />;
   if (work.status === "error" || !work.data) return <LoadFailed title="Pickup lists" message={work.message} onRetry={work.reload} />;
 

@@ -7,12 +7,15 @@ import { Dialog } from "../../shared/components/Dialog";
 import { ReasonField, TextField, reasonReady } from "../../shared/components/form";
 import { Button, MessagePlace } from "../../shared/components/ui";
 import { useFocusFirstInvalid } from "../../shared/lib/useFocusFirstInvalid";
-import { lowerPickedQuantity } from "../api/warehouse";
-import type { TaskLine } from "../api/types";
-import { newRequestId } from "../lib/words";
-import type { PendingChange } from "../lib/usePendingChange";
+import type { ActionResult } from "../../shared/lib/result";
+import type { ScanAnswerData, TaskLine } from "../api/types";
 
-export function ReversePickDialog({ reference, line, onClose, onDone, onLost }: { reference: string; line: TaskLine; onClose: () => void; onDone: (message: string) => void; onLost: (change: PendingChange) => void }) {
+export function ReversePickDialog({ line, onClose, onDone, onReverse }: {
+  line: TaskLine;
+  onClose: () => void;
+  onDone: (message: string) => void;
+  onReverse: (pickedQuantity: number, reason: string) => Promise<ActionResult<ScanAnswerData> | null>;
+}) {
   const [quantity, setQuantity] = useState("1");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,12 +38,11 @@ export function ReversePickDialog({ reference, line, onClose, onDone, onLost }: 
       setTries((t) => t + 1);
       return;
     }
-    const requestId = newRequestId();
     setBusy(true);
     setError(null);
-    const result = await lowerPickedQuantity(reference, line.orderItemID, value, reason.trim(), requestId);
+    const result = await onReverse(value, reason.trim());
     setBusy(false);
-    if (!result.ok && result.status === 0) return onLost({ kind: "reverse", orderItemID: line.orderItemID, sku: line.sku, quantity: value, reason: reason.trim(), requestId });
+    if (!result) return;
     if (!result.ok) {
       setError({ field: result.field, message: result.message });
       setTries((t) => t + 1);

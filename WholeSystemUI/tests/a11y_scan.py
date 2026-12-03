@@ -60,7 +60,7 @@ SCAN = """() => {
 
 def main():
     role, width, height = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-    live = role == "client-live"
+    live = role if role in ("client-live", "warehouse-live") else False
     report = {}
     with sync_playwright() as p:
         browser = p.chromium.launch()

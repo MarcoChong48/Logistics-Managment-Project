@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useNavigate } from "react-router";
 import { useDbVersion } from "../../sample/store";
 import { getClientDataVersion, subscribeToClientDataChanges } from "../../client/api/client";
-import { LMS_LIVE } from "../liveMode";
+import { getWarehouseDataVersion, subscribeToWarehouseDataChanges } from "../../warehouse/api/live";
+import { LMS_LIVE, WAREHOUSE_LIVE } from "../liveMode";
 import { handleLiveAccessError } from "../liveSession";
 import type { ActionResult } from "./result";
+
+const subscribeToLiveData = WAREHOUSE_LIVE ? subscribeToWarehouseDataChanges : subscribeToClientDataChanges;
+const getLiveDataVersion = WAREHOUSE_LIVE ? getWarehouseDataVersion : getClientDataVersion;
 
 export interface Loaded<T> {
   status: "loading" | "ready" | "error";
@@ -23,9 +27,9 @@ export interface Loaded<T> {
  */
 export function useLoad<T>(load: () => Promise<ActionResult<T>>, deps: unknown[], options: { live?: boolean } = {}): Loaded<T> {
   const dbVersion = useDbVersion();
-  const clientVersion = useSyncExternalStore(subscribeToClientDataChanges, getClientDataVersion);
+  const liveVersion = useSyncExternalStore(subscribeToLiveData, getLiveDataVersion);
   // Some lists are refreshed only when their inputs change or the user chooses Refresh.
-  const version = options.live === false ? 0 : LMS_LIVE ? clientVersion : dbVersion;
+  const version = options.live === false ? 0 : LMS_LIVE ? liveVersion : dbVersion;
   const navigate = useNavigate();
   const [state, setState] = useState<Omit<Loaded<T>, "reload">>({ status: "loading", data: null, message: "", code: undefined });
   const [tick, setTick] = useState(0);

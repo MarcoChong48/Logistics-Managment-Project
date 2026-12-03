@@ -1,7 +1,7 @@
 // Receive return (form page, MASTER 11.4 and 19.3; PROJECT_DETAILS 6.1, 8.9 and 10.1): scan the package code,
 // count the units that came back and how many are damaged, note the outer packaging, then "Confirm receipt".
 // Intact units still allocated to the order go back to physical and reserved stock; anything that does not match
-// opens a shortage case for an Admin. GAP: no live endpoint yet (migration Part 4.7).
+// opens a shortage case for an Admin. GAP: no live endpoint yet (migration Part 4.5).
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
@@ -17,7 +17,7 @@ import { useLoad } from "../../shared/lib/useLoad";
 import { useWideTables } from "../../shared/lib/useMediaQuery";
 import { displayCode } from "../../shared/lib/privacy";
 import { plural } from "../../shared/lib/format";
-import { confirmReturnReceipt, readReturn } from "../api/warehouse";
+import { confirmReturnReceipt, connected, NOT_CONNECTED, readReturn } from "../api/warehouse";
 import { LoadFailed, PageLoading, Refused } from "../components/PageStates";
 import { keepCodes } from "../lib/keepCodes";
 
@@ -76,6 +76,7 @@ export function ReceiveReturnPage() {
   }, [r, inputs]);
 
   const back = <BackLink to="/warehouse/returns">Back to returns</BackLink>;
+  if (!connected.returns) return <PageHeader title="Receive return" back={back} count={NOT_CONNECTED} />;
   if (loaded.status === "loading") return <PageLoading title="Receive return" back={back} />;
   if (loaded.code === 404) return <Refused title="Receive return" back={back} message={loaded.message} sentence="Open the return from Returns." action={{ to: "/warehouse/returns", label: "Open returns" }} />;
   if (loaded.status === "error" || !r || !check) return <LoadFailed title="Receive return" back={back} message={loaded.message} onRetry={loaded.reload} />;

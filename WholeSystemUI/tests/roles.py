@@ -5,7 +5,7 @@ in. The Warehouse and Delivery chats add their role here; the shared helpers bel
 """
 
 import os
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 BASE = os.environ.get("LMS_UI_BASE", "http://127.0.0.1:5174/")
 PASSWORD = "Linen7Route"
@@ -17,6 +17,22 @@ LIVE_PASSWORDS = {
     LIVE_CLIENT_A: os.environ.get("LMS_M10E_TEST_A_PASSWORD", PASSWORD),
     LIVE_CLIENT_B: os.environ.get("LMS_M10E_TEST_B_PASSWORD", PASSWORD),
 }
+WAREHOUSE_LIVE_USER = os.environ.get("LMS_WAREHOUSE_PREVIEW_PICKER_USERNAME", "demo_picker")
+
+
+def warehouse_order_pages():
+    paths = [
+        ("05-picking-task", "tasks", "TASK"),
+        ("06-picking-task-shortage", "tasks", "SHORTAGE"),
+        ("07-picking-task-available", "tasks", "AVAILABLE"),
+        ("08-picking-task-packed", "tasks", "PACKED"),
+        ("09-picking-task-refused", "tasks", "REFUSED"),
+        ("17-order", "history", "PACKED"),
+    ]
+    for name, page, key in paths:
+        reference = os.environ.get(f"LMS_WAREHOUSE_PREVIEW_{key}_ORDER")
+        if reference:
+            yield name, f"#/warehouse/{page}/{quote(reference, safe='')}", WAREHOUSE_LIVE_USER
 
 ROLES = {
     "client-live": {
@@ -99,6 +115,27 @@ ROLES = {
             ("25-overview-no-task", "#/warehouse/overview", "wh_picker_04"),
         ],
     },
+    "warehouse-live": {
+        "start": "/warehouse/overview",
+        "nav": "Warehouse pages",
+        "pages": [
+            ("01-login", LIVE_LOGIN, None),
+            ("02-overview", "#/warehouse/overview", WAREHOUSE_LIVE_USER),
+            ("03-my-orders", "#/warehouse/tasks", WAREHOUSE_LIVE_USER),
+            ("04-available-orders", "#/warehouse/available", WAREHOUSE_LIVE_USER),
+            *warehouse_order_pages(),
+            ("10-pickup-lists", "#/warehouse/pickup-lists", WAREHOUSE_LIVE_USER),
+            ("11-pickup-list-unavailable", "#/warehouse/pickup-lists/1", WAREHOUSE_LIVE_USER),
+            ("12-returns", "#/warehouse/returns", WAREHOUSE_LIVE_USER),
+            ("13-receive-return-unavailable", "#/warehouse/returns/1", WAREHOUSE_LIVE_USER),
+            ("14-notifications", "#/warehouse/notifications", WAREHOUSE_LIVE_USER),
+            ("15-stock", "#/warehouse/stock", WAREHOUSE_LIVE_USER),
+            ("16-history", "#/warehouse/history", WAREHOUSE_LIVE_USER),
+            ("18-scan-log", "#/warehouse/scan-log", WAREHOUSE_LIVE_USER),
+            ("19-test-tools-unavailable", "#/warehouse/test-tools", WAREHOUSE_LIVE_USER),
+            ("20-not-found", "#/warehouse/nowhere", WAREHOUSE_LIVE_USER),
+        ],
+    },
     "delivery": {
         "start": "/delivery/overview",
         "nav": "Delivery pages",
@@ -149,14 +186,22 @@ ROLES = {
 }
 
 
+def live_base(role):
+    if role == "warehouse-live":
+        return os.environ.get("LMS_UI_BASE", "http://127.0.0.1:18094/warehouse/redesign/index.html")
+    return LIVE_BASE
+
+
 def go(page, hash_route, wait=600, *, live=False):
     if live:
-        address = urljoin(LIVE_BASE, hash_route)
+        address = urljoin(live_base(live), hash_route)
         if page.url.split("#")[0] == address.split("#")[0]:
             page.goto(address)
             page.reload()
         else:
             page.goto(address)
+        if live == "warehouse-live":
+            page.wait_for_url(address)
         page.wait_for_selector("h1", state="visible")
         page.wait_for_load_state("networkidle")
         page.get_by_text("Loading the page…", exact=True).wait_for(state="hidden")
@@ -179,9 +224,14 @@ def log_in(page, username, password=None, *, live=False):
     if live:
         if LIVE_LOGIN not in page.url:
             page.context.clear_cookies()
-            page.goto(urljoin(LIVE_BASE, LIVE_LOGIN))
+            page.goto(urljoin(live_base(live), LIVE_LOGIN))
         page.wait_for_selector("#sharedLoginUserUsernameInput")
-        password = password if password is not None else LIVE_PASSWORDS[username]
+        if password is None and live == "warehouse-live":
+            password = os.environ.get("LMS_WAREHOUSE_PREVIEW_PICKER_PASSWORD")
+            if not password:
+                raise RuntimeError("Set LMS_WAREHOUSE_PREVIEW_PICKER_PASSWORD for the preview worker")
+        if password is None:
+            password = LIVE_PASSWORDS[username]
     else:
         log_out(page)
         go(page, "#/login", 300)
@@ -190,7 +240,8 @@ def log_in(page, username, password=None, *, live=False):
     page.fill("#sharedLoginUserPasswordInput", password)
     page.click("form button[type=submit]")
     if live:
-        page.wait_for_url("**/client/redesign/index.html#/client/overview")
+        section = "warehouse" if live == "warehouse-live" else "client"
+        page.wait_for_url(f"**/{section}/redesign/index.html#/{section}/overview")
         page.wait_for_load_state("networkidle")
     else:
         page.wait_for_function("!location.hash.includes('/login')")

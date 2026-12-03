@@ -1,4 +1,4 @@
-// The stand-in Warehouse API. Each function of Part 1 is one Spring Boot endpoint of the Warehouse Worker
+// The Warehouse API. Each function of Part 1 is one Spring Boot endpoint of the Warehouse Worker
 // (method and path in its comment, from WarehouseController.java and WarehousePickupListController.java),
 // answers with the same fields, and follows the same rules (WarehousePickingService.java,
 // WarehouseOrderService.java, WarehousePickupListService.java). Part 2 holds the agreed Warehouse functions of
@@ -14,6 +14,8 @@ import { now, startOfToday } from "../../shared/lib/clock";
 import { TIME } from "../../shared/lib/format";
 import { displayCode, hidePrivateValue } from "../../shared/lib/privacy";
 import { fail, ok, type ActionResult } from "../../shared/lib/result";
+import { WAREHOUSE_LIVE } from "../../shared/liveMode";
+import { liveWarehouse } from "./live";
 import type {
   Activity,
   ActivityRow,
@@ -35,6 +37,7 @@ import type {
   StockRow,
   Summary,
   TaskLine,
+  WarehouseResourceId,
   WarehouseWork,
 } from "./types";
 
@@ -43,17 +46,21 @@ import type {
  * false until their endpoints exist, and the pages then block their buttons with NOT_CONNECTED.
  */
 export const connected = {
-  reportShortage: true,
-  resolveShortage: true,
-  pickupListsPage: true,
-  multiPackageLists: true,
-  collectionProblems: true,
-  returns: true,
-  stock: true,
+  reportShortage: !WAREHOUSE_LIVE,
+  resolveShortage: !WAREHOUSE_LIVE,
+  pickupListsPage: !WAREHOUSE_LIVE,
+  multiPackageLists: !WAREHOUSE_LIVE,
+  collectionProblems: !WAREHOUSE_LIVE,
+  returns: !WAREHOUSE_LIVE,
+  stock: !WAREHOUSE_LIVE,
   shortageInRows: true,
 };
 
 export const NOT_CONNECTED = "This is not connected to the live system yet.";
+
+function notConnected<T>(): Promise<ActionResult<T>> {
+  return Promise.resolve(fail(NOT_CONNECTED, { code: "WAREHOUSE_NOT_CONNECTED" }));
+}
 
 // ----- session, requests and common reads --------------------------------------------------------------------
 
@@ -236,6 +243,7 @@ function maybeLose<T>(result: ActionResult<T>): ActionResult<T> {
 
 /** GET /api/warehouse/summary */
 export function readSummary(): Promise<ActionResult<Summary>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readSummary();
   return read((user) => {
     const available = availableRows().length;
     const mine = myRows(user.username).length;
@@ -278,6 +286,7 @@ function myRows(me: string): OrderRow[] {
 
 /** GET /api/warehouse/orders/available: ready for picking, nobody started, oldest first. */
 export function readAvailableOrders(): Promise<ActionResult<OrderList>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readAvailableOrders();
   return read(() => {
     const rows = availableRows();
     return ok("", { orderRowList: rows, isLimited: rows.length >= LIST_LIMIT });
@@ -286,6 +295,7 @@ export function readAvailableOrders(): Promise<ActionResult<OrderList>> {
 
 /** GET /api/warehouse/orders/mine: this worker's tasks in progress, in the order they were assigned. */
 export function readMyOrders(): Promise<ActionResult<OrderList>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readMyOrders();
   return read((user) => {
     const rows = myRows(user.username);
     return ok("", { orderRowList: rows, isLimited: rows.length >= LIST_LIMIT });
@@ -294,6 +304,7 @@ export function readMyOrders(): Promise<ActionResult<OrderList>> {
 
 /** GET /api/warehouse/orders: orders from the warehouse stage onward, newest first, at most 500. */
 export function readOrderHistory(): Promise<ActionResult<OrderList>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readOrderHistory();
   return read((user) => {
     const rows = db.orders
       .filter((o) => o.orderStatus !== "AWAITING_PAYMENT")
@@ -306,6 +317,7 @@ export function readOrderHistory(): Promise<ActionResult<OrderList>> {
 
 /** GET /api/warehouse/orders/{orderReference}: items and milestones (without who did them). */
 export function readOrder(reference: string): Promise<ActionResult<OrderView>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readOrder(reference);
   return read(() => {
     const o = findOrder(reference);
     if (!o) return notFound(reference);
@@ -322,6 +334,7 @@ export function readOrder(reference: string): Promise<ActionResult<OrderView>> {
 
 /** GET /api/warehouse/orders/{orderReference}/picking-task: another worker's active task is refused. */
 export function readPickingTask(reference: string): Promise<ActionResult<PickingTask>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readPickingTask(reference);
   return read((user) => {
     const o = findOrder(reference);
     if (!o) return notFound(reference);
@@ -333,6 +346,7 @@ export function readPickingTask(reference: string): Promise<ActionResult<Picking
 
 /** POST /api/warehouse/orders/{orderReference}/picking-task/scans { scannedIdentifier, requestId } */
 export function recordScan(reference: string, scannedIdentifier: string, requestId: string): Promise<ActionResult<ScanAnswerData>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.recordScan(reference, scannedIdentifier, requestId);
   return change((user) => {
     const me = user.username;
     if (!scannedIdentifier || !scannedIdentifier.trim()) return fail("Scan or enter a SKU.", { status: 400, code: "WAREHOUSE_SCAN_EMPTY" });
@@ -389,7 +403,8 @@ function startPicking(o: Order, me: string) {
 }
 
 /** POST /api/warehouse/orders/{ref}/picking-task/items/{orderItemID}/picked-quantity { pickedQuantity, reason, requestId } */
-export function lowerPickedQuantity(reference: string, orderItemID: number, pickedQuantity: number, reason: string, requestId: string): Promise<ActionResult<ScanAnswerData>> {
+export function lowerPickedQuantity(reference: string, orderItemID: WarehouseResourceId, pickedQuantity: number, reason: string, requestId: string): Promise<ActionResult<ScanAnswerData>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.lowerPickedQuantity(reference, orderItemID, pickedQuantity, reason, requestId);
   return change((user) => {
     const me = user.username;
     if (!Number.isInteger(pickedQuantity)) return fail("Provide a lower picked quantity.", { status: 400, code: "WAREHOUSE_PICKED_QUANTITY_INVALID", field: "quantity" });
@@ -401,7 +416,7 @@ export function lowerPickedQuantity(reference: string, orderItemID: number, pick
       command(o, me, requestId, ["reverse", orderItemID, pickedQuantity, why], () => {
         const s = stateOf(o);
         if (!isMineActive(s, me)) return refuseChange(s, me);
-        const item = itemsOf(o).find((i) => i.orderItemID === orderItemID);
+        const item = itemsOf(o).find((i) => String(i.orderItemID) === String(orderItemID));
         if (!item) return fail(`This item is not on order ${o.orderReference}.`, { status: 404, code: "WAREHOUSE_ITEM_NOT_FOUND" });
         if (pickedQuantity < 0 || pickedQuantity >= item.pickedQuantity) return fail(`Choose a quantity lower than the ${item.pickedQuantity} already picked.`, { status: 400, code: "WAREHOUSE_PICKED_QUANTITY_INVALID", field: "quantity" });
         const p = productOf(item.productID);
@@ -423,6 +438,7 @@ export function lowerPickedQuantity(reference: string, orderItemID: number, pick
 
 /** POST /api/warehouse/orders/{ref}/picking-task/confirm-packing (no request ID: a second call answers "already confirmed"). */
 export function confirmPacking(reference: string): Promise<ActionResult<ScanAnswerData>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.confirmPacking(reference);
   return change((user) => {
     const me = user.username;
     const o = findOrder(reference);
@@ -451,6 +467,7 @@ export function confirmPacking(reference: string): Promise<ActionResult<ScanAnsw
 
 /** GET /api/warehouse/orders/{ref}/package: the package QR code of a packed order. */
 export function readPackage(reference: string): Promise<ActionResult<{ packageQrCode: string }>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readPackage(reference);
   return read(() => {
     const o = findOrder(reference);
     const pkg = o ? packageOf(o) : null;
@@ -471,6 +488,7 @@ const activeListOf = (pkg: DeliveryPackage): PickupListRow | null => {
 
 /** GET /api/warehouse/orders/{ref}/pickup-list: {} or { pickupListId, listQrCode } of the active list. */
 export function readOrderPickupList(reference: string): Promise<ActionResult<OrderPickupList>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readOrderPickupList(reference);
   return read(() => {
     const o = findOrder(reference);
     const pkg = o ? packageOf(o) : null;
@@ -507,6 +525,7 @@ const listCommands = new Map<string, ActionResult<OrderPickupList>>();
 
 /** POST /api/warehouse/orders/{ref}/pickup-list { requestId }: a list that holds this one packed package. */
 export function createOrderPickupList(reference: string, requestId: string): Promise<ActionResult<OrderPickupList>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.createOrderPickupList(reference, requestId);
   return change((user) => {
     if (!requestId) return fail("Provide a request ID before creating a pickup list.", { status: 400, code: "WAREHOUSE_REQUEST_ID_REQUIRED" });
     const key = `${user.username}:${requestId}`;
@@ -528,6 +547,7 @@ export function createOrderPickupList(reference: string, requestId: string): Pro
 
 /** GET /api/warehouse/notifications: this worker's notifications and the new orders of the last 7 days. */
 export function readNotifications(): Promise<ActionResult<Notices>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readNotifications();
   return read((user) => {
     const admin = db.warehouse.notices
       .filter((n) => n.recipient === user.username)
@@ -553,9 +573,10 @@ function newOrderRows(me: string): NewOrderRow[] {
 }
 
 /** POST /api/warehouse/notifications/{notificationID}/read */
-export function markNotificationRead(id: number): Promise<ActionResult> {
+export function markNotificationRead(id: WarehouseResourceId): Promise<ActionResult> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.markNotificationRead(id);
   return change((user) => {
-    const n = db.warehouse.notices.find((x) => x.notificationID === id && x.recipient === user.username);
+    const n = db.warehouse.notices.find((x) => String(x.notificationID) === String(id) && x.recipient === user.username);
     if (!n) return fail("This notification could not be found.", { status: 404, code: "WAREHOUSE_NOTIFICATION_NOT_FOUND" });
     n.isRead = true;
     return ok("");
@@ -564,6 +585,7 @@ export function markNotificationRead(id: number): Promise<ActionResult> {
 
 /** POST /api/warehouse/notifications/read-all → { markedCount } */
 export function markAllNotificationsRead(): Promise<ActionResult<{ markedCount: number }>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.markAllNotificationsRead();
   return change((user) => {
     const unread = db.warehouse.notices.filter((x) => x.recipient === user.username && !x.isRead);
     unread.forEach((n) => (n.isRead = true));
@@ -586,6 +608,7 @@ const reversalText = (sku: string | null, reason: string | null) => {
 
 /** GET /api/warehouse/activity: this worker's picking activity today and every refused scan. */
 export function readActivity(): Promise<ActionResult<Activity>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readActivity();
   return read((user) => {
     const today = startOfToday();
     const ref = (id: number) => orderOfID(id).orderReference;
@@ -615,6 +638,9 @@ export function readActivity(): Promise<ActionResult<Activity>> {
 
 /** GAP: counts of the Warehouse work that the summary does not hold (menu counters, Overview). */
 export function readWarehouseWork(): Promise<ActionResult<WarehouseWork>> {
+  if (WAREHOUSE_LIVE) {
+    return Promise.resolve(ok("", { readyForList: 0, collectionProblems: 0, returnsToReceive: 0, lowStock: 0, shortfall: 0, openShortages: 0 }));
+  }
   return read(() => {
     const work = pickupWork();
     const returns = db.warehouse.returns.filter((r) => r.status === "AWAITING_WAREHOUSE").length;
@@ -627,6 +653,7 @@ export function readWarehouseWork(): Promise<ActionResult<WarehouseWork>> {
 
 /** GAP: a missing or damaged item found while picking (PROJECT_DETAILS 6.3 and 8). */
 export function reportShortage(reference: string, input: { orderItemID: number; quantity: number; kind: string; note: string }, requestId: string): Promise<ActionResult<{ shortageCaseID: number }>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return change((user) => {
     const me = user.username;
     const o = findOrder(reference);
@@ -675,6 +702,7 @@ export function reportShortage(reference: string, input: { orderItemID: number; 
 
 /** GAP: a case that waits for restock is resolved once the restocked units are on the shelf. */
 export function resolveShortage(reference: string, shortageCaseID: number): Promise<ActionResult> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return change((user) => {
     const o = findOrder(reference);
     if (!o) return notFound(reference);
@@ -742,11 +770,13 @@ function pickupWork(): PickupWork {
 
 /** GAP (the live backend has only the per-order list of Part 1): ready packages, collection problems and lists. */
 export function readPickupWork(): Promise<ActionResult<PickupWork>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return read(() => ok("", pickupWork()));
 }
 
 /** GAP (live: GET .../pickup-list/{listId}/qr-code per order only): one pickup list with its packages. */
 export function readPickupList(id: number): Promise<ActionResult<PickupListView>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return read(() => {
     const list = db.warehouse.lists.find((l) => l.pickupListID === id);
     if (!list) return fail("This pickup list could not be found.", { status: 404, code: "WAREHOUSE_LIST_NOT_FOUND" });
@@ -758,6 +788,7 @@ const multiCommands = new Map<string, ActionResult<{ pickupListID: number }>>();
 
 /** GAP: a pickup list of the chosen ready packages (PROJECT_DETAILS 9.1: Warehouse selects ready packages). */
 export function createPickupList(packageIDs: number[], requestId: string): Promise<ActionResult<{ pickupListID: number }>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return change((user) => {
     const key = `${user.username}:${requestId}`;
     const saved = multiCommands.get(key);
@@ -780,6 +811,7 @@ export function createPickupList(packageIDs: number[], requestId: string): Promi
 
 /** GAP: a package that could not be collected goes back to "Ready for a list" (vehicle full, repacked). */
 export function releaseForNewList(pickupListID: number, packageID: number): Promise<ActionResult> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return change((user) => {
     const item = db.warehouse.listItems.find((i) => i.pickupListID === pickupListID && i.packageID === packageID);
     if (!item || item.outcome !== "CANNOT_COLLECT" || item.settledTime !== null) return fail("This collection problem was already settled. Refresh the page.", { status: 409 });
@@ -794,6 +826,7 @@ export function releaseForNewList(pickupListID: number, packageID: number): Prom
 
 /** GAP: goods damaged or missing at collection follow the shortage process (PROJECT_DETAILS 9.2). */
 export function reportCollectionShortage(pickupListID: number, packageID: number, input: { orderItemID: number; quantity: number; kind: string; note: string }, requestId: string): Promise<ActionResult<{ shortageCaseID: number }>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   const item = db.warehouse.listItems.find((i) => i.pickupListID === pickupListID && i.packageID === packageID);
   const pkg = db.packages.find((p) => p.packageID === packageID);
   if (!item || !pkg || item.outcome !== "CANNOT_COLLECT" || item.settledTime !== null) return respond(fail("This collection problem was already settled. Refresh the page.", { status: 409 }));
@@ -839,6 +872,7 @@ function returnView(r: (typeof db.warehouse.returns)[number]): ReturnRow {
 
 /** GAP: the returns that wait for the warehouse, and those received in the last 7 days. */
 export function readReturns(): Promise<ActionResult<{ waiting: ReturnRow[]; received: ReturnRow[] }>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return read(() => {
     const since = now() - 7 * TIME.DAY;
     const waiting = db.warehouse.returns.filter((r) => r.status === "AWAITING_WAREHOUSE").sort((a, b) => a.reportedTime - b.reportedTime).map(returnView);
@@ -848,6 +882,7 @@ export function readReturns(): Promise<ActionResult<{ waiting: ReturnRow[]; rece
 }
 
 export function readReturn(id: number): Promise<ActionResult<ReturnRow>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return read(() => {
     const r = db.warehouse.returns.find((x) => x.returnID === id);
     if (!r) return fail("This return could not be found.", { status: 404 });
@@ -857,6 +892,7 @@ export function readReturn(id: number): Promise<ActionResult<ReturnRow>> {
 
 /** GAP: the warehouse checks a returned package (units and condition) and takes it back into custody. */
 export function confirmReturnReceipt(id: number, input: ReturnCheckInput): Promise<ActionResult<{ discrepancy: boolean; shortageCaseID: number | null }>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return change((user) => {
     const me = user.username;
     const r = db.warehouse.returns.find((x) => x.returnID === id);
@@ -953,6 +989,7 @@ function stockRow(p: Product): StockRow {
 
 /** GAP: every product with its physical, reserved and available stock. */
 export function readStock(): Promise<ActionResult<StockRow[]>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return read(() => ok("", db.products.slice().sort((a, b) => a.SKU.localeCompare(b.SKU)).map(stockRow)));
 }
 
@@ -960,6 +997,7 @@ const stockCommands = new Map<string, ActionResult<StockRow>>();
 
 /** GAP: units received from a supplier add to the physical stock. */
 export function recordRestock(productID: number, units: number, note: string, requestId: string): Promise<ActionResult<StockRow>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return change((user) => {
     const key = `${user.username}:${requestId}`;
     if (stockCommands.has(key)) return stockCommands.get(key)!;
@@ -979,6 +1017,7 @@ export function recordRestock(productID: number, units: number, note: string, re
 
 /** GAP: the units counted on the shelves replace the physical stock (a genuine 0 can be recorded). */
 export function recordCount(productID: number, counted: number, reason: string, requestId: string): Promise<ActionResult<StockRow>> {
+  if (WAREHOUSE_LIVE) return notConnected();
   return change((user) => {
     const key = `${user.username}:${requestId}`;
     if (stockCommands.has(key)) return stockCommands.get(key)!;

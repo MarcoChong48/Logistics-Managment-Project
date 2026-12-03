@@ -2,24 +2,25 @@
 // confirm packing. Built for a tablet or handheld scanner held at arm's length (Step C): the Scan card holds the
 // progress count (the page's hero), the next item, the scan box and "Confirm packing" together; the items follow
 // directly, unfinished lines first; the last scans come after them; the packing card (shortage report, QR labels,
-// package and pickup list) stands beside them from 1280 px. Every change carries a request ID; an answer that did
-// not arrive is retried with the same ID, so a unit is never counted twice.
+// package and pickup list) stands beside them from 1280 px. Scan, reversal and list retries keep their original
+// request ID when the answer did not arrive.
 
 import { useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { ArrowRight, CheckCircle2, PackageCheck, QrCode, TriangleAlert } from "lucide-react";
 import { DataTable, type Column } from "../../shared/components/DataTable";
-import { LastScans, ScanBox, type ScanAnswer, type ScanRow } from "../../shared/components/ScanBox";
+import { LastScans, SCAN_MAX_LENGTH, ScanBox, type ScanAnswer, type ScanRow } from "../../shared/components/ScanBox";
 import { ProgressCount } from "../../shared/components/ProgressCount";
 import { QRWindow } from "../../shared/components/QRLabel";
 import { ConfirmDialog, afterClose } from "../../shared/components/ConfirmDialog";
 import { useToast } from "../../shared/components/Toast";
-import { BackLink, Button, ButtonLink, CellSub, FactList, Flag, InlineMessage, Note, PageHeader, Part, Slip, SlipBody, SlipHeader, StatusBadge, TextLink } from "../../shared/components/ui";
+import { BackLink, Button, ButtonLink, CellSub, FactList, Flag, InlineMessage, MessagePlace, Note, PageHeader, Part, Slip, SlipBody, SlipHeader, StatusBadge, TextLink } from "../../shared/components/ui";
 import { useLoad } from "../../shared/lib/useLoad";
 import { formatClock, formatTime, plural } from "../../shared/lib/format";
 import { waitingLook } from "../../shared/lib/status";
-import { displayCode } from "../../shared/lib/privacy";
-import type { ActionResult } from "../../shared/lib/result";
+import { displayCode, hidePrivateValue } from "../../shared/lib/privacy";
+import { ok, type ActionResult } from "../../shared/lib/result";
+import { WAREHOUSE_LIVE } from "../../shared/liveMode";
 import {
   confirmPacking,
   connected,
@@ -35,7 +36,7 @@ import {
   recordScan,
   resolveShortage,
 } from "../api/warehouse";
-import type { OrderList, ScanAnswerData, ShortageView, TaskLine } from "../api/types";
+import type { OrderList, OrderPickupList, ScanAnswerData, ShortageView, TaskLine, WarehouseResourceId } from "../api/types";
 import { codeFromText, itemsWord, newRequestId, scanAnswerText, totals, unitsWord } from "../lib/words";
 import { RETRY_WORDS, usePendingChange, type PendingChange } from "../lib/usePendingChange";
 import { keepCodes } from "../lib/keepCodes";
@@ -49,9 +50,9 @@ type Open = { kind: "reverse"; line: TaskLine } | { kind: "pack" } | { kind: "sh
 const lostText = (change: PendingChange) => {
   switch (change.kind) {
     case "scan":
-      return `The answer did not arrive, so it is not known whether ${displayCode(change.code)} was recorded. Retry the same scan to find out.`;
+      return `The answer did not arrive, so it is not known whether ${hidePrivateValue(displayCode(change.body.scannedIdentifier))} was recorded. Retry the same scan to find out.`;
     case "reverse":
-      return `The answer did not arrive, so it is not known whether the reversal of ${change.sku} was recorded. Retry it to find out.`;
+      return `The answer did not arrive, so it is not known whether the reversal${change.sku ? ` of ${change.sku}` : ""} was recorded. Retry it to find out.`;
     case "pack":
       return "The answer did not arrive, so it is not known whether packing was confirmed. Retry packing to find out.";
     default:
@@ -63,12 +64,18 @@ const lostText = (change: PendingChange) => {
 const normalCode = (code: string) => (/^(sku|test)-/i.test(code) ? code.toUpperCase() : code);
 
 const isOpenCase = (c: ShortageView) => c.caseStatus === "OPEN" || c.caseStatus === "WAITING_RESTOCK";
-const none = <T,>(data: T) => Promise.resolve({ ok: true, message: "", data } as ActionResult<T>);
+const none = <T,>(data: T) => Promise.resolve(ok("", data));
+
+function awaitsRetry(result: ActionResult<unknown>): boolean {
+  if (result.ok) return false;
+  if (!WAREHOUSE_LIVE) return result.status === 0;
+  const status = result.status ?? 0;
+  return status < 400 || status >= 500 || status === 401 || status === 403 || result.code === "SHARED_SECURITY_TOKEN_INVALID";
+}
 
 /** The route: a new task gets a fresh page, so no answer or highlight carries over from the last one. */
 export function PickingTaskPage() {
-  const { reference: raw = "" } = useParams();
-  const reference = decodeURIComponent(raw);
+  const { reference = "" } = useParams();
   return <TaskView key={reference} reference={reference} />;
 }
 
@@ -79,14 +86,15 @@ function TaskView({ reference }: { reference: string }) {
   const task = loaded.data;
   const packed = task?.taskStatus === "PACKED";
   const pkg = useLoad(() => (packed ? readPackage(reference) : none<{ packageQrCode: string } | null>(null)), [reference, packed]);
-  const list = useLoad(() => (packed ? readOrderPickupList(reference) : none<{ pickupListId?: string; listQrCode?: string }>({})), [reference, packed]);
+  const list = useLoad(() => (packed ? readOrderPickupList(reference) : none<OrderPickupList | null>(null)), [reference, packed]);
   const mine = useLoad(() => (packed ? readMyOrders() : none<OrderList | null>(null)), [packed]);
   const available = useLoad(() => (packed ? readAvailableOrders() : none<OrderList | null>(null)), [packed]);
   const [answer, setAnswer] = useState<ScanAnswer | null>(null);
-  const [pending, setPending] = usePendingChange(reference);
-  const [busy, setBusy] = useState<PendingChange["kind"] | null>(null);
+  const { pending, pendingRef, savePending } = usePendingChange(reference);
+  const inFlight = useRef(false);
+  const [busy, setBusy] = useState<{ kind: PendingChange["kind"]; retrying: boolean } | null>(null);
   const [open, setOpen] = useState<Open>(null);
-  const [flash, setFlash] = useState<{ id: number; n: number } | null>(null);
+  const [flash, setFlash] = useState<{ id: WarehouseResourceId; n: number } | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
 
@@ -97,8 +105,16 @@ function TaskView({ reference }: { reference: string }) {
       .filter((r) => r.orderReference === reference)
       .sort((x, y) => y.time - x.time)
       .slice(0, 5)
-      .map((r, i) => ({ key: `${r.time}-${i}`, time: r.time, code: r.scanned ?? codeFromText(r.text), result: r.kind as ScanRow["result"] }));
-  }, [activity.data, reference]);
+      .map((r, i) => {
+        const code = r.scanned ?? codeFromText(r.text);
+        return {
+          key: `${r.time}-${i}`,
+          time: r.time,
+          code: WAREHOUSE_LIVE && !task?.lineList.some((line) => line.sku === code) ? "" : code,
+          result: r.kind as ScanRow["result"],
+        };
+      });
+  }, [activity.data, reference, task]);
 
   const back = task && !task.isMine && task.taskStatus === "PENDING" ? <BackLink to="/warehouse/available">Back to available orders</BackLink> : <BackLink to="/warehouse/tasks">Back to my orders</BackLink>;
   const title = (
@@ -125,8 +141,9 @@ function TaskView({ reference }: { reference: string }) {
 
   const { ordered, picked, left } = totals(task.lineList);
   const mineActive = task.isMine && task.taskStatus === "IN_PROGRESS";
-  const blockedByPending = pending ? "Retry the last change first." : null;
-  const cases = task.shortageCases ?? [];
+  const retryAvailable = pending && (!busy || busy.retrying) ? pending : null;
+  const blockedByPending = retryAvailable ? "Retry the last change first." : busy ? "Wait for the current change to finish." : null;
+  const cases = WAREHOUSE_LIVE ? [] : task.shortageCases ?? [];
   const openCases = cases.filter(isOpenCase);
   const shortSkus = new Set(openCases.map((c) => c.sku));
   const waitingUnits = task.lineList.filter((l) => shortSkus.has(l.sku)).reduce((s, l) => s + Math.max(0, l.orderedQuantity - l.pickedQuantity), 0);
@@ -140,92 +157,93 @@ function TaskView({ reference }: { reference: string }) {
     setAnswer({ kind: data.result === "ACCEPTED" ? "success" : "error", text: keepCodes(scanAnswerText(data.result, code, data.task)) });
   };
 
-  const lost = (change: PendingChange) => {
-    setPending(change);
-    setAnswer({ kind: "error", text: keepCodes(lostText(change)) });
+  const focusRetry = () => {
     window.requestAnimationFrame(() => retryRef.current?.focus());
   };
 
-  const scan = async (typed: string) => {
-    if (pending) return;
-    const code = normalCode(typed);
-    const requestId = newRequestId();
-    const result = await recordScan(reference, code, requestId);
-    if (!result.ok && result.status === 0) return lost({ kind: "scan", code, requestId });
-    if (!result.ok) return setAnswer({ kind: "error", text: result.message });
-    show(result.data, code);
+  const runChange = async <T,>(change: PendingChange, send: () => Promise<ActionResult<T>>): Promise<ActionResult<T> | null> => {
+    // A queued scan can reach this function before React renders the blocked controls.
+    if (inFlight.current || (pendingRef.current && pendingRef.current !== change)) return null;
+    inFlight.current = true;
+    setBusy({ kind: change.kind, retrying: pendingRef.current === change });
+    savePending(change);
+    try {
+      const result = await send();
+      if (awaitsRetry(result)) return null;
+      savePending(null);
+      return result;
+    } catch {
+      return null;
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
   };
 
-  const retry = async () => {
-    if (!pending) return;
-    setBusy(pending.kind);
-    const change = pending;
-    if (change.kind === "scan") {
-      const result = await recordScan(reference, change.code, change.requestId);
-      setBusy(null);
-      if (!result.ok && result.status === 0) return lost(change);
-      setPending(null);
-      if (!result.ok) setAnswer({ kind: "error", text: result.message });
-      else show(result.data, change.code);
-      scanRef.current?.focus();
-      return;
-    }
-    if (change.kind === "reverse") {
-      const result = await lowerPickedQuantity(reference, change.orderItemID, change.quantity, change.reason, change.requestId);
-      setBusy(null);
-      if (!result.ok && result.status === 0) return lost(change);
-      setPending(null);
-      setAnswer({ kind: result.ok ? "success" : "error", text: result.ok ? `${change.sku}: the reversal is recorded. Picked count is now ${change.quantity}.` : result.message });
-      return;
-    }
-    if (change.kind === "pack") {
-      const result = await confirmPacking(reference);
-      setBusy(null);
-      if (!result.ok && result.status === 0) return lost(change);
-      setPending(null);
-      setAnswer(null);
-      if (result.ok) toast.show("success", `${result.message} The package waits for a pickup list.`);
-      else setAnswer({ kind: "error", text: result.message });
-      return;
-    }
-    const result = await createOrderPickupList(reference, change.requestId);
-    setBusy(null);
-    if (!result.ok && result.status === 0) return lost(change);
-    setPending(null);
+  const sendScan = async (change: Extract<PendingChange, { kind: "scan" }>) => {
+    const { scannedIdentifier, requestId } = change.body;
+    const result = await runChange(change, () => recordScan(reference, scannedIdentifier, requestId));
+    if (!result) return focusRetry();
+    if (result.ok) show(result.data, scannedIdentifier);
+    else setAnswer({ kind: "error", text: hidePrivateValue(result.message) ?? "" });
+    return result;
+  };
+
+  const scan = async (typed: string) => {
+    if (pendingRef.current || inFlight.current) return;
+    const scannedIdentifier = normalCode(typed).slice(0, SCAN_MAX_LENGTH);
+    await sendScan({ kind: "scan", body: { scannedIdentifier, requestId: newRequestId() } });
+  };
+
+  const sendReversal = (change: Extract<PendingChange, { kind: "reverse" }>) => {
+    const { pickedQuantity, reason, requestId } = change.body;
+    return runChange(change, () => lowerPickedQuantity(reference, change.orderItemID, pickedQuantity, reason, requestId));
+  };
+
+  const sendList = async (change: Extract<PendingChange, { kind: "list" }>) => {
+    const result = await runChange(change, () => createOrderPickupList(reference, change.body.requestId));
+    if (!result) return focusRetry();
     setAnswer(null);
     if (result.ok) toast.show("success", `Pickup list ${result.data?.pickupListId} is ready for a Delivery Worker to claim.`);
     else toast.show("error", result.message);
   };
 
-  const createList = async () => {
-    const requestId = newRequestId();
-    setBusy("list");
-    const result = await createOrderPickupList(reference, requestId);
-    setBusy(null);
-    if (!result.ok && result.status === 0) return lost({ kind: "list", requestId });
-    if (result.ok) toast.show("success", `Pickup list ${result.data?.pickupListId} with package ${pkg.data?.packageQrCode ?? ""} is ready for a Delivery Worker to claim.`);
-    else toast.show("error", result.message);
+  const retry = async () => {
+    const change = pendingRef.current;
+    if (!change || inFlight.current) return;
+    if (change.kind === "scan") {
+      if (await sendScan(change)) window.requestAnimationFrame(() => scanRef.current?.focus());
+    } else if (change.kind === "reverse") {
+      const result = await sendReversal(change);
+      if (!result) return focusRetry();
+      const message = `${change.sku ? `${change.sku}: the` : "The"} reversal is recorded. Picked count is now ${change.body.pickedQuantity}.`;
+      setAnswer({ kind: result.ok ? "success" : "error", text: result.ok ? message : result.message });
+    } else if (change.kind === "pack") {
+      const result = await runChange(change, () => confirmPacking(reference));
+      if (!result) return focusRetry();
+      setAnswer(result.ok ? null : { kind: "error", text: result.message });
+      if (result.ok) toast.show("success", `${result.message} The package waits for a pickup list.`);
+    } else {
+      await sendList(change);
+    }
   };
 
   // ----- why the scan box or a button cannot be used now
-  const scanBlocked = blockedByPending ?? (packed ? "Packing is confirmed, so the counts are locked." : !task.canScan ? `This task is not open for picking. It is assigned to ${task.assignedUsername ?? "another worker"}.` : null);
+  const scanBlocked = (busy?.kind === "scan" && !busy.retrying ? null : blockedByPending) ?? (!task.canScan ? `This task is not open for picking. It is assigned to ${task.assignedUsername ?? "another worker"}.` : null);
   const firstCase = openCases[0];
   const packReason =
     blockedByPending ??
-    (task.taskStatus === "PENDING"
-      ? "Scan the first unit to start picking."
-      : !mineActive
-        ? `This task is assigned to ${task.assignedUsername ?? "another worker"}.`
-        : task.hasOpenShortage
-          ? firstCase
-            ? firstCase.caseStatus === "WAITING_RESTOCK"
-              ? `Packing waits for the restock of ${firstCase.sku} (shortage case ${firstCase.shortageCaseID}).`
-              : `Packing waits for the Admin’s decision on shortage case ${firstCase.shortageCaseID}.`
-            : "Packing waits for the Admin’s decision on a shortage case."
-          : left > 0
-            ? `Pick all ${unitsWord(ordered)} first. ${unitsWord(left)} still to pick.`
-            : null);
+    (task.canConfirmPacking ? null
+      : task.taskStatus === "PENDING" ? "Scan the first unit to start picking."
+      : !mineActive ? `This task is assigned to ${task.assignedUsername ?? "another worker"}.`
+      : firstCase?.caseStatus === "WAITING_RESTOCK" ? `Packing waits for the restock of ${firstCase.sku} (shortage case ${firstCase.shortageCaseID}).`
+      : firstCase ? `Packing waits for the Admin’s decision on shortage case ${firstCase.shortageCaseID}.`
+      : task.hasOpenShortage ? "Packing waits for the Admin’s decision on a shortage case."
+      : left > 0 ? `Pick all ${unitsWord(ordered)} first. ${unitsWord(left)} still to pick.`
+      : "Packing is unavailable for this task.");
   const shortageReason = blockedByPending ?? (!connected.reportShortage ? NOT_CONNECTED : !mineActive ? "Start picking first. A shortage is reported on your own task." : left === 0 ? "Every unit is picked. Reverse a damaged unit first, then report it." : null);
+  const taskAnswer: ScanAnswer | null = retryAvailable ? { kind: "error", text: keepCodes(lostText(retryAvailable)) } : answer;
+  const retryButton = retryAvailable && <Button ref={retryRef} busy={busy?.retrying} busyText="Retrying…" onClick={retry}>{RETRY_WORDS[retryAvailable.kind]}</Button>;
 
   const leftText =
     left > 0 && waitingUnits === left ? `${unitsWord(left)} ${left === 1 ? "waits" : "wait"} for the shortage case` : `${unitsWord(left)} still to pick${waitingUnits > 0 ? `, ${waitingUnits} of them waiting for the shortage case` : ""}`;
@@ -241,6 +259,9 @@ function TaskView({ reference }: { reference: string }) {
   // After packing, the next step of the worker: the next own task, else the oldest available order.
   const nextOwn = currentTaskOf((mine.data?.orderRowList ?? []).filter((r) => r.orderReference !== reference));
   const nextAvailable = available.data?.orderRowList[0] ?? null;
+  const packageCode = pkg.data?.packageQrCode;
+  const listId = list.data?.pickupListId;
+  const listQR = list.data?.listQrCode;
 
   const columns: Column<TaskLine>[] = [
     {
@@ -293,7 +314,7 @@ function TaskView({ reference }: { reference: string }) {
       mobileHidden: (l) => !(mineActive && l.pickedQuantity > 0),
       cell: (l) =>
         mineActive && l.pickedQuantity > 0 ? (
-          <Button small blocked={Boolean(pending)} aria-label={`Reverse pick of ${l.sku} ${l.productName}`} onClick={() => setOpen({ kind: "reverse", line: l })} className="whitespace-nowrap">
+          <Button small blocked={Boolean(blockedByPending)} aria-label={`Reverse pick of ${l.sku} ${l.productName}`} onClick={() => setOpen({ kind: "reverse", line: l })} className="whitespace-nowrap">
             Reverse pick
           </Button>
         ) : (
@@ -313,7 +334,7 @@ function TaskView({ reference }: { reference: string }) {
           </p>
           {c.caseStatus === "WAITING_RESTOCK" && mineActive && (
             <div className="mt-2.5 flex flex-wrap items-center gap-3">
-              <Button small blocked={!connected.resolveShortage || Boolean(pending)} aria-describedby={!connected.resolveShortage ? `resolveReason-${c.shortageCaseID}` : undefined} onClick={() => setOpen({ kind: "resolve", caseID: c.shortageCaseID })}>
+              <Button small blocked={!connected.resolveShortage || Boolean(blockedByPending)} aria-describedby={!connected.resolveShortage ? `resolveReason-${c.shortageCaseID}` : undefined} onClick={() => setOpen({ kind: "resolve", caseID: c.shortageCaseID })}>
                 Resolve after restock
               </Button>
               {!connected.resolveShortage && (
@@ -347,14 +368,8 @@ function TaskView({ reference }: { reference: string }) {
           label="Product code"
           help={task.taskStatus === "PENDING" ? "Scan the QR code on the product, or type its SKU. The first accepted scan makes this order yours." : "Scan the QR code on the product, or type its SKU. Scan one unit at a time; Enter checks the code too."}
           onCheck={scan}
-          answer={answer}
-          answerAction={
-            pending ? (
-              <Button ref={retryRef} busy={busy === pending.kind} busyText="Retrying…" onClick={retry}>
-                {RETRY_WORDS[pending.kind]}
-              </Button>
-            ) : undefined
-          }
+          answer={taskAnswer}
+          answerAction={retryButton}
           focusOnOpen
           blockedReason={scanBlocked}
           inputRef={scanRef}
@@ -372,15 +387,17 @@ function TaskView({ reference }: { reference: string }) {
         ) : (
           <div className="flex flex-col gap-3 border-t border-line pt-4">
             <InlineMessage kind="success">Packing confirmed{task.confirmPackingTime ? ` at ${formatTime(task.confirmPackingTime)}` : ""}. The contents are locked.</InlineMessage>
-            {nextOwn ? (
+            <MessagePlace message={taskAnswer} />
+            {retryButton && <div>{retryButton}</div>}
+            {!pending && nextOwn ? (
               <div>
-                <ButtonLink to={`/warehouse/tasks/${encodeURIComponent(nextOwn.orderReference)}`} icon={<ArrowRight aria-hidden="true" className="size-4" />} className="max-sm:w-full">
+                <ButtonLink to={`/warehouse/tasks/${encodeURIComponent(nextOwn.orderReference)}`} icon={<ArrowRight aria-hidden="true" className="size-4" />} className="[overflow-wrap:anywhere] max-sm:w-full">
                   Continue picking {nextOwn.orderReference}
                 </ButtonLink>
               </div>
-            ) : nextAvailable ? (
+            ) : !pending && nextAvailable ? (
               <div>
-                <ButtonLink to={`/warehouse/tasks/${encodeURIComponent(nextAvailable.orderReference)}`} icon={<ArrowRight aria-hidden="true" className="size-4" />} className="max-sm:w-full">
+                <ButtonLink to={`/warehouse/tasks/${encodeURIComponent(nextAvailable.orderReference)}`} icon={<ArrowRight aria-hidden="true" className="size-4" />} className="[overflow-wrap:anywhere] max-sm:w-full">
                   Start picking {nextAvailable.orderReference}
                 </ButtonLink>
               </div>
@@ -397,7 +414,7 @@ function TaskView({ reference }: { reference: string }) {
       <SlipBody className="flex flex-col gap-4">
         {!packed ? (
           <>
-            <p className="text-small text-ink-muted">Missing or damaged stock is reported here; an Admin decides. The order QR identifies this order on the packing table.</p>
+            <p className="text-small text-ink-muted">{connected.reportShortage && "Report missing or damaged stock for an Admin decision. "}The order QR identifies this order on the packing table.</p>
             <div className="flex flex-wrap gap-2">
               <Button icon={<TriangleAlert aria-hidden="true" className="size-4" />} blocked={Boolean(shortageReason)} aria-describedby={shortageReason ? "shortageReason" : undefined} onClick={() => setOpen({ kind: "shortage" })}>
                 Report shortage
@@ -416,11 +433,11 @@ function TaskView({ reference }: { reference: string }) {
           <>
             <Part title="Package label">
               <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
-                <span translate="no" className="whitespace-nowrap text-[20px] font-bold leading-7">
-                  {pkg.data?.packageQrCode ?? (pkg.status === "error" ? "Could not load the package label." : "Loading…")}
+                <span translate="no" className="min-w-0 text-[20px] font-bold leading-7 [overflow-wrap:anywhere]">
+                  {packageCode ?? (pkg.status === "error" ? "Could not load the package label." : "Loading…")}
                 </span>
-                {pkg.data?.packageQrCode && (
-                  <Button small icon={<QrCode aria-hidden="true" className="size-4" />} onClick={() => setOpen({ kind: "qr", what: "package", payload: pkg.data!.packageQrCode })}>
+                {packageCode && (
+                  <Button small icon={<QrCode aria-hidden="true" className="size-4" />} onClick={() => setOpen({ kind: "qr", what: "package", payload: packageCode })}>
                     Show package QR
                   </Button>
                 )}
@@ -428,25 +445,32 @@ function TaskView({ reference }: { reference: string }) {
             </Part>
             <Part title="Pickup list">
               <div className="flex flex-col gap-3 px-3.5 py-3">
-                {list.data?.pickupListId ? (
+                {list.status === "error" ? (
+                  <>
+                    <p className="text-small text-ink-muted">{list.message || "Could not load the pickup list."}</p>
+                    {list.code !== 404 && <div><Button small onClick={list.reload}>Retry loading the pickup list</Button></div>}
+                  </>
+                ) : !list.data ? (
+                  <p className="text-small text-ink-muted">Loading the pickup list…</p>
+                ) : listId && listQR ? (
                   <>
                     <p>
-                      On <TextLink to={`/warehouse/pickup-lists/${list.data.pickupListId}`}>pickup list {list.data.pickupListId}</TextLink>. Open the list to see whether it was collected.
+                      {WAREHOUSE_LIVE ? <>On pickup list {listId}.</> : <>On <TextLink to={`/warehouse/pickup-lists/${listId}`}>pickup list {listId}</TextLink>. Open the list to see whether it was collected.</>}
                     </p>
                     <div>
-                      <Button small icon={<QrCode aria-hidden="true" className="size-4" />} onClick={() => setOpen({ kind: "qr", what: "list", payload: list.data!.listQrCode! })}>
+                      <Button small icon={<QrCode aria-hidden="true" className="size-4" />} onClick={() => setOpen({ kind: "qr", what: "list", payload: listQR })}>
                         Show list QR
                       </Button>
                     </div>
                   </>
                 ) : task.orderStatus === "READY_FOR_PICKUP" ? (
                   <>
-                    <p className="text-small text-ink-muted">The package is ready for a pickup list. A list of this one package is made here; to put several packages on one list, use Pickup lists.</p>
+                    <p className="text-small text-ink-muted">The package is ready for a pickup list.{!WAREHOUSE_LIVE && " To put several packages on one list, use Pickup lists."}</p>
                     <div className="flex flex-wrap items-center gap-3">
-                      <Button level="main" busy={busy === "list"} busyText="Creating…" blocked={Boolean(blockedByPending)} onClick={createList}>
+                      <Button level="main" busy={busy?.kind === "list" && !busy.retrying} busyText="Creating…" blocked={Boolean(blockedByPending)} onClick={() => sendList({ kind: "list", body: { requestId: newRequestId() } })}>
                         Create pickup list
                       </Button>
-                      <TextLink to="/warehouse/pickup-lists">Open pickup lists</TextLink>
+                      {!WAREHOUSE_LIVE && <TextLink to="/warehouse/pickup-lists">Open pickup lists</TextLink>}
                     </div>
                   </>
                 ) : (
@@ -492,7 +516,7 @@ function TaskView({ reference }: { reference: string }) {
     <>
       <PageHeader back={back} title={title} count={`${unitsWord(ordered)} in ${itemsWord(task.lineList.length)}. ${who}`} />
 
-      {task.reassigned && mineActive && (
+      {!WAREHOUSE_LIVE && task.reassigned && mineActive && (
         <InlineMessage kind="information" className="mb-5">
           This task was reassigned to you from {task.reassigned.from} by {task.reassigned.by} at {formatTime(task.reassigned.time)}. Check the items and the counts against the saved progress before you scan.{" "}
           <Flag family="closed">Reassigned</Flag>
@@ -526,12 +550,20 @@ function TaskView({ reference }: { reference: string }) {
 
       {open?.kind === "reverse" && (
         <ReversePickDialog
-          reference={reference}
           line={open.line}
           onClose={() => setOpen(null)}
-          onLost={(change) => {
-            setOpen(null);
-            afterClose(() => lost(change));
+          onReverse={async (pickedQuantity, reason) => {
+            const result = await sendReversal({
+              kind: "reverse",
+              orderItemID: open.line.orderItemID,
+              sku: open.line.sku,
+              body: { pickedQuantity, reason, requestId: newRequestId() },
+            });
+            if (!result) {
+              setOpen(null);
+              afterClose(focusRetry);
+            }
+            return result;
           }}
           onDone={(message) => {
             setOpen(null);
@@ -543,23 +575,22 @@ function TaskView({ reference }: { reference: string }) {
 
       {open?.kind === "pack" && (
         <ConfirmDialog
-          title={`Confirm packing of order ${reference}?`}
+          title={<span className="[overflow-wrap:anywhere]">Confirm packing of order {reference}?</span>}
           confirmLabel="Confirm packing"
           busyLabel="Confirming…"
           onClose={() => setOpen(null)}
           onConfirm={async () => {
-            const result = await confirmPacking(reference);
-            if (!result.ok && result.status === 0) {
-              const requestId = newRequestId();
-              setOpen(null);
-              afterClose(() => lost({ kind: "pack", requestId }));
-              return { ok: true, message: "" } as ActionResult<ScanAnswerData>;
-            }
-            return result;
+            const result = await runChange({ kind: "pack", body: null }, () => confirmPacking(reference));
+            if (result) return result;
+            afterClose(focusRetry);
+            return ok<ScanAnswerData>("");
           }}
           onSuccess={(result) => {
             setOpen(null);
-            if (result.message) afterClose(() => toast.show("success", `${result.message} Package ${`PKG-${reference.slice(4)}`} waits for a pickup list.`));
+            if (result.message) {
+              setAnswer(null);
+              afterClose(() => toast.show("success", `${result.message} The package waits for a pickup list.`));
+            }
           }}
         >
           <p>All {unitsWord(ordered)} of this order are picked. Confirm only when the package is closed.</p>
@@ -602,14 +633,16 @@ function TaskView({ reference }: { reference: string }) {
       )}
 
       {open?.kind === "qr" && (
-        <QRWindow
-          heading={open.what === "order" ? `Order QR of ${reference}` : open.what === "package" ? `Package QR of ${reference}` : `Pickup list QR of ${reference}`}
-          payload={open.payload}
-          title={open.what === "order" ? `Order ${reference}` : open.what === "package" ? open.payload : `Pickup list ${list.data?.pickupListId ?? ""}`}
-          caption={open.what === "order" ? plural(ordered, "unit") : open.what === "package" ? `Package of order ${reference}` : "Claimed by one Delivery Worker"}
-          note={open.what === "package" ? "The Delivery Worker scans this label to collect the package." : open.what === "list" ? "The Delivery Worker scans this code to claim the list." : "The QR code holds exactly the order reference."}
-          onClose={() => setOpen(null)}
-        />
+        <div className="[&_h2]:[overflow-wrap:anywhere] [&_.lms-print-area_p]:[overflow-wrap:anywhere]">
+          <QRWindow
+            heading={open.what === "order" ? `Order QR of ${reference}` : open.what === "package" ? `Package QR of ${reference}` : `Pickup list QR of ${reference}`}
+            payload={open.payload}
+            title={open.what === "order" ? `Order ${reference}` : open.what === "package" ? open.payload : `Pickup list ${listId ?? ""}`}
+            caption={open.what === "order" ? plural(ordered, "unit") : open.what === "package" ? `Package of order ${reference}` : "Claimed by one Delivery Worker"}
+            note={open.what === "package" ? "The Delivery Worker scans this label to collect the package." : open.what === "list" ? "The Delivery Worker scans this code to claim the list." : "The QR code holds exactly the order reference."}
+            onClose={() => setOpen(null)}
+          />
+        </div>
       )}
     </>
   );

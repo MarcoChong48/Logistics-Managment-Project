@@ -43,7 +43,7 @@ export function NotificationsPage() {
 
   const markOne = async (id: string) => {
     setBusyID(id);
-    const result = await markNotificationRead(Number(id));
+    const result = await markNotificationRead(id);
     setBusyID(null);
     if (!result.ok) toast.show("error", result.message);
   };

@@ -17,19 +17,20 @@ export const browser = [
 const staticRoot = fileURLToPath(new URL("../../main/resources/static/", import.meta.url));
 const types = { html: "text/html", css: "text/css", js: "text/javascript", woff2: "font/woff2" };
 
-async function serveStatic(request, response) {
+async function serveStatic(request, response, staticRoots) {
   const path = new URL(request.url, "http://localhost").pathname;
-  const file = resolve(staticRoot, "." + path);
-  if (!file.startsWith(resolve(staticRoot) + sep)) {
-    response.writeHead(404).end();
-    return;
+  for (const root of staticRoots) {
+    const file = resolve(root, "." + path);
+    if (!file.startsWith(resolve(root) + sep)) continue;
+    try {
+      const body = await readFile(file);
+      response.writeHead(200, { "Content-Type": types[file.split(".").at(-1)] ?? "text/plain" }).end(body);
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "EISDIR") throw error;
+    }
   }
-  try {
-    const body = await readFile(file);
-    response.writeHead(200, { "Content-Type": types[file.split(".").at(-1)] ?? "text/plain" }).end(body);
-  } catch {
-    response.writeHead(404).end();
-  }
+  response.writeHead(404).end();
 }
 
 export async function until(condition, label) {
@@ -49,7 +50,7 @@ export async function until(condition, label) {
   assert.fail("Timed out waiting for " + label);
 }
 
-export async function startBrowser(fixture, onEvent = () => {}) {
+export async function startBrowser(fixture, onEvent = () => {}, previewStaticRoots = []) {
   let nextId = 0;
   const waiting = new Map();
   let socket;
@@ -71,7 +72,7 @@ export async function startBrowser(fixture, onEvent = () => {}) {
   const server = createServer((request, response) => {
     Promise.resolve(fixture(request, response)).then(() => {
       if (!response.headersSent && !response.writableEnded && !response.destroyed) {
-        return serveStatic(request, response);
+        return serveStatic(request, response, [...previewStaticRoots, staticRoot]);
       }
     }).catch(() => {
       if (!response.headersSent) response.writeHead(500);

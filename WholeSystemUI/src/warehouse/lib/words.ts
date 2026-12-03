@@ -2,7 +2,7 @@
 // scan, and the request IDs of picking changes.
 
 import { WORKER_NOTICE_TITLE, type WorkerNoticeType } from "../../sample/warehouseWorld";
-import { displayCode, looksLikeProductCode } from "../../shared/lib/privacy";
+import { displayCode, hidePrivateValue, looksLikeProductCode } from "../../shared/lib/privacy";
 import type { PickingTask, TaskLine } from "../api/types";
 
 export function noticeTitle(type: string): string {
@@ -11,8 +11,12 @@ export function noticeTitle(type: string): string {
 
 /** A new request ID for one picking change (the backend's UUID requestId). */
 export function newRequestId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return `r-${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export const unitsWord = (n: number) => (n === 1 ? "1 unit" : `${n.toLocaleString("en")} units`);
@@ -34,7 +38,7 @@ export function scanAnswerText(result: string, code: string, task: PickingTask):
     return `Picked 1 unit of ${line.sku} ${line.productName}. ${line.pickedQuantity} of ${line.orderedQuantity} picked.${next}`;
   }
   if (line) return `${line.sku}: all ${unitsWord(line.orderedQuantity)} ordered are already picked. Put this one back.`;
-  if (looksLikeProductCode(code)) return `${displayCode(code)} is not in this order. Put it back and scan the next item.`;
+  if (looksLikeProductCode(code)) return `${hidePrivateValue(displayCode(code))} is not in this order. Put it back and scan the next item.`;
   return "[unknown code] is not a product code. Check the label and scan again.";
 }
 

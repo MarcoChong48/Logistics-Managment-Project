@@ -19,6 +19,7 @@ and the console errors of the whole run. The script exits with 1 when a problem 
 import json
 import pathlib
 import sys
+from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -58,14 +59,26 @@ def main():
     only = set(sys.argv[5].split(",")) if len(sys.argv) > 5 else None
     phone = width < 768
     out.mkdir(parents=True, exist_ok=True)
-    live = role == "client-live"
+    live = role if role in ("client-live", "warehouse-live") else False
     report = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1, reduced_motion="reduce", is_mobile=phone, has_touch=phone)
         page = context.new_page()
         errors = []
-        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        current_route = ""
+
+        def record_console(message):
+            if message.type != "error":
+                return
+            path = unquote(urlsplit(message.location["url"]).path)
+            if (role == "warehouse-live" and current_route.startswith("#/warehouse/tasks/")
+                    and path == "/api/warehouse/orders/" + unquote(current_route.rsplit("/", 1)[1]) + "/picking-task"
+                    and "403" in message.text and name == "09-picking-task-refused"):
+                return
+            errors.append(message.text)
+
+        page.on("console", record_console)
         page.on("pageerror", lambda e: errors.append(str(e)))
         if not live:
             page.goto(BASE + "#/login")
@@ -75,6 +88,7 @@ def main():
         for name, route, account in ROLES[role]["pages"]:
             if only and name not in only:
                 continue
+            current_route = route
             if account is None:
                 if current is not None:
                     if live and route == LIVE_LOGIN:
@@ -87,6 +101,7 @@ def main():
                 current = account
             go(page, route, 900, live=live)
             page.wait_for_selector("h1", state="visible")
+            page.evaluate("document.fonts.ready")
             page.mouse.move(width // 2, 8)
             page.wait_for_timeout(200)
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")

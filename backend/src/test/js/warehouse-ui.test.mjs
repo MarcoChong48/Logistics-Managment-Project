@@ -3,118 +3,18 @@ import { readdir } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { browser, startBrowser, until } from "./client-browser-harness.mjs";
 
-const prefix = "/api/warehouse";
+import { base, createWarehouseFixture, listQrCode, message, prefix, reference, sku, token } from "./warehouse-browser-fixture.mjs";
+
 const home = "/warehouse/warehouse-available-orders.html";
-const reference = "ORD-WH-37";
-const sku = "SKU-WH-37";
-const base = "/orders/" + reference;
-const taskPath = base + "/picking-task";
 const taskPage = "/warehouse/warehouse-picking-task.html?order=" + reference;
-const time = "2026-11-23T01:00:00Z";
-const token = "warehouse-fixture-csrf";
-const message = '<img src=x onerror="window.warehouseInjected=true">';
-const order = { orderReference: reference, orderStatus: "READY_FOR_PICKING", createdTime: time, unitsOrdered: 2, unitsPicked: 0 };
-const notice = { notificationID: 18, isRead: false, message, orderReference: reference, createdTime: time };
+const fixture = createWarehouseFixture();
 let state, reads, writes, harness;
 const evaluate = expression => harness.evaluate(expression);
 const wait = (expression, label) => until(() => evaluate(expression), label);
 const open = path => harness.command("Page.navigate", { url: harness.origin + path });
 
 function fixtureState(overrides = {}) {
-  reads = [];
-  writes = [];
-  state = { loggedIn: true, role: "WAREHOUSE_WORKER", forced: false, picked: 0,
-    packed: false, deliveryEnabled: true, notices: [{ ...notice }, { ...notice, notificationID: 19 }],
-    commandResults: new Map(), ...overrides };
-}
-
-function task() {
-  return { orderReference: reference, orderStatus: state.packed ? "READY_FOR_PICKUP" : state.picked
-    ? "PICKING" : "READY_FOR_PICKING", taskStatus: state.packed ? "PACKED" : state.picked ? "IN_PROGRESS" : "PENDING",
-  assignedUsername: state.picked ? "warehouse-fixture" : null, isMine: state.picked > 0 && !state.packed,
-  canScan: !state.packed, canConfirmPacking: state.picked === 2 && !state.packed,
-  confirmPackingTime: state.packed ? time : null, hasOpenShortage: false,
-  lineList: [{ orderItemID: 42, sku, productName: "Fixture product", orderedQuantity: 2, pickedQuantity: state.picked }] };
-}
-
-async function fixture(request, response) {
-  const path = new URL(request.url, "http://localhost").pathname;
-  const json = (status, data) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
-  if (path === "/api/shared/session") {
-    if (state.revoked) return json(401, { code: "SHARED_SESSION_ENDED" });
-    return json(200, { sharedViewSessionIsLoggedIn: state.loggedIn, username: "warehouse-fixture",
-      role: state.role, mustChangePassword: state.forced, sharedViewSessionIdleTimeoutSeconds: 900,
-      sharedViewSessionSecurityToken: token, sharedViewSessionSecurityTokenHeaderName: "X-CSRF-TOKEN" });
-  }
-  if (!path.startsWith(prefix)) return;
-  const endpoint = path.slice(prefix.length);
-  if (request.method === "GET") {
-    reads.push(endpoint);
-    const orders = state.empty ? [] : [order];
-    if (endpoint === "/summary") return json(200, { availableOrderCount: orders.length, myTaskCount: 0,
-      unreadAdminNotificationCount: state.notices.filter(n => !n.isRead).length });
-    if (endpoint === "/orders/available" && state.queueFailed) return json(503, { message: "Queue unavailable." });
-    if (endpoint === "/orders/available" || endpoint === "/orders") return json(200, { orderRowList: orders, isLimited: false });
-    if (endpoint === "/orders/mine") return json(200, { orderRowList: state.assigned
-      ? [{ ...order, isMine: true, unitsPicked: 1, orderStatus: "PICKING", remainingItemText: sku }] : [] });
-    if (endpoint === "/notifications") return json(200, { adminRowList: state.notices,
-      newOrderRowList: orders.map(item => ({ ...item, readyTime: time })) });
-    if (endpoint === "/activity") return json(200, { activityRowList: [], scanErrorRowList: [
-      { time, orderReference: reference, kind: "REJECTED", text: "Wrong product." }
-    ] });
-    if (endpoint === taskPath) return json(200, task());
-    if (endpoint === base) return json(200, { ...order, lineList: task().lineList,
-      timelineRowList: [{ time, kind: "CREATED", text: "Order created." }] });
-    if (endpoint === base + "/package") return json(200, { packageQrCode: reference + "-PACKAGE" });
-    if (endpoint === base + "/pickup-list") return state.deliveryEnabled
-      ? json(200, state.pickup || {}) : json(404, { code: "SHARED_NOT_FOUND" });
-    return json(404, { code: "NOT_FOUND" });
-  }
-
-  let text = "";
-  for await (const chunk of request) text += chunk;
-  const body = text ? JSON.parse(text) : null;
-  const csrf = request.headers["x-csrf-token"];
-  writes.push({ endpoint, body, csrf });
-  if (csrf !== token) return json(403, { code: "SHARED_SECURITY_TOKEN_INVALID" });
-  if (endpoint === "/notifications/read-all") {
-    for (const item of state.notices) item.isRead = true;
-    return json(200, { markedRead: state.notices.length });
-  }
-  if (endpoint === "/notifications/18/read") {
-    state.notices[0].isRead = true;
-    return json(200, { isRead: true });
-  }
-  if (body?.requestId && state.commandResults.has(body.requestId)) {
-    return json(200, state.commandResults.get(body.requestId));
-  }
-  let result;
-  if (endpoint === taskPath + "/scans") {
-    if (body.scannedIdentifier === sku && state.picked < 2) {
-      state.picked++;
-      result = { result: "ACCEPTED", message: "Picked one unit.", task: task() };
-    } else {
-      result = { result: "REJECTED", message: "Check the product SKU.", task: task() };
-    }
-  } else if (endpoint === taskPath + "/items/42/picked-quantity") {
-    state.picked = body.pickedQuantity;
-    result = { result: "REVERSED", message: "Pick reversed.", task: task() };
-  } else if (endpoint === taskPath + "/confirm-packing") {
-    state.packed = true;
-    result = { result: "PACKED", message: "Packing confirmed.", task: task() };
-  } else if (endpoint === base + "/pickup-list") {
-    state.pickup = { pickupListId: "51", listQrCode: "PL-WH-37" };
-    result = state.pickup;
-  } else {
-    return json(404, { code: "NOT_FOUND" });
-  }
-  if (body?.requestId) state.commandResults.set(body.requestId, result);
-  if (endpoint.endsWith("/scans") && state.dropScanResponse) {
-    state.dropScanResponse = false;
-    response.writeHead(200, { "Content-Type": "application/json", "Content-Length": "150" });
-    return response.write("{", () => response.destroy());
-  }
-  return json(200, result);
+  ({ state, reads, writes } = fixture.reset(overrides));
 }
 
 async function view(path) {
@@ -135,7 +35,7 @@ const includes = (id, text) => wait(`document.getElementById(${JSON.stringify(id
 before(async () => {
   if (browser) {
     fixtureState();
-    harness = await startBrowser(fixture);
+    harness = await startBrowser(fixture.respond);
   }
 });
 after(async () => { await harness?.close(); });
@@ -176,6 +76,7 @@ test("queues recover from errors and render empty, assigned, history and scan ac
     "warehouse-picking-task.html?order=" + reference);
 
   state.assigned = true;
+  state.picked = 1;
   await view("/warehouse/warehouse-my-orders.html");
   await includes("current-task", "1 of 2 picked");
   await view("/warehouse/warehouse-order-history.html");
@@ -240,7 +141,7 @@ test("scan retry survives reload, a reversal needs a reason and packing is separ
   assert.equal(writes.some(entry => entry.endpoint === base + "/pickup-list"), false);
   await includes("package-code", reference + "-PACKAGE");
   await press("create-pickup-list");
-  await includes("pickup-list-status", "PL-WH-37");
+  await includes("pickup-list-status", listQrCode);
   assert.equal(await evaluate('document.getElementById("pickup-list-qr").getAttribute("href")'),
     prefix + base + "/pickup-list/51/qr-code");
   assert.equal(writes.every(entry => entry.csrf === token), true);

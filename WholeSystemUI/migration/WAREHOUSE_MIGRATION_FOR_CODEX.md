@@ -1,6 +1,7 @@
 # Warehouse migration for Codex: the new Warehouse Worker pages on the live backend
 
-Written 2026-11-23 by the Warehouse redesign chat. It builds on the Client migration
+Written 2026-11-23 by the Warehouse redesign chat. Part 8 (answers to Codex's first review) and the lines it
+corrects were added 2026-12-02. It builds on the Client migration
 (`migration/CLIENT_MIGRATION_FOR_CODEX.md`), which builds on the Admin migration
 (`GrandProject/AdminMigrationPreview/`, branch `admin-react-preview`: `ADMIN_UI_PREVIEW.md`,
 `frontend/scripts/stage-spring-preview.mjs`, `compose.preview.yaml`, `frontend/src/api/http.ts`, the `live*.ts`
@@ -94,11 +95,11 @@ are inside `GrandProject/Integration/` (a copy of `integration/lms-20261122`); `
 | All orders history | `pages/HistoryPage.tsx` | `warehouse-order-history.html` (list) | `/warehouse/warehouse-order-history.html?order=ORD-…` | `#/warehouse/history?q=ORD-…&status=…&page=N` |
 | Order (detail) | `pages/OrderPage.tsx` | the "Order details" window of `warehouse-order-history.html` | (a window on the history page) | `#/warehouse/history/ORD-…` |
 | Scan log | `pages/ScanLogPage.tsx` | `warehouse-scan-log.html` | `/warehouse/warehouse-scan-log.html` | `#/warehouse/scan-log` |
-| Pickup lists | `pages/PickupListsPage.tsx` | none (new; GAP 4.6) | none | `#/warehouse/pickup-lists?show=…` |
-| Pickup list (detail) | `pages/PickupListPage.tsx` | none (new; GAP 4.6) | none | `#/warehouse/pickup-lists/{id}` |
-| Returns | `pages/ReturnsPage.tsx` | none (new; GAP 4.7) | none | `#/warehouse/returns` |
-| Receive return | `pages/ReceiveReturnPage.tsx` | none (new; GAP 4.7) | none | `#/warehouse/returns/{returnId}` |
-| Stock | `pages/StockPage.tsx` | none (new; GAP 4.8) | none | `#/warehouse/stock?q=&show=low\|shortfall&page=N` |
+| Pickup lists | `pages/PickupListsPage.tsx` | none (new; GAP 4.4) | none | `#/warehouse/pickup-lists?show=…` |
+| Pickup list (detail) | `pages/PickupListPage.tsx` | none (new; GAP 4.4) | none | `#/warehouse/pickup-lists/{id}` |
+| Returns | `pages/ReturnsPage.tsx` | none (new; GAP 4.5) | none | `#/warehouse/returns` |
+| Receive return | `pages/ReceiveReturnPage.tsx` | none (new; GAP 4.5) | none | `#/warehouse/returns/{returnId}` |
+| Stock | `pages/StockPage.tsx` | none (new; GAP 4.6) | none | `#/warehouse/stock?q=&show=low\|shortfall&page=N` |
 | Test tools | `pages/TestToolsPage.tsx` | none (the current pages have no test tools; Part 6) | none | `#/warehouse/test-tools` (test mode only) |
 | Not found | `pages/WarehouseNotFoundPage.tsx` | none | none | any other `#/warehouse/…` |
 | The frame | `WarehouseFrame.tsx` on `src/shared/components/Frame.tsx` | the shell built by `warehouse.js` | every page | every page |
@@ -145,7 +146,7 @@ read 0 and their pages say they are not connected.
 | `createOrderPickupList` | `POST /api/warehouse/orders/{ref}/pickup-list` | `{ requestId }` | `{ pickupListId, listQrCode }`; 409 `WAREHOUSE_HANDOFF_NOT_READY` | `WarehousePickupListService.create` |
 | QR windows (order, package, list) | `GET …/orders/{ref}/qr-code`, `…/package/qr-code`, `…/pickup-list/{listId}/qr-code` (PNG, `no-store`) | – | The new pages draw the same QR from the same text with the `qrcode` package (`src/shared/components/QRLabel.tsx`), so no adapter is needed. The PNG endpoints stay for the old "Open … QR" links; the QR content is the same text | `WarehouseController.java` Section 3, `WarehousePickupListController.qr` |
 | `reportShortage` | none — **GAP** | `{ orderItemID, quantity, kind, note }` | Live: `connected.reportShortage = false` (button blocked with the reason). The agreed rule: PROJECT_DETAILS 6.3 and 8 ("Warehouse reports a verified shortage and pauses affected work"); the Admin side exists (`admin/shortage/`), the Warehouse write does not (only Admin test tool `shortage-report`) | `src/warehouse/api/warehouse.ts` Part 2 |
-| `resolveShortage` ("Resolve after restock") | none — **GAP** | `shortageCaseID` | Live: `connected.resolveShortage = false`. Agreed: a case that waits for restock is resolved by the Warehouse (`AdminShortageInputPlaceholder.java` line 130, Admin test tool `shortage-resolved`) | as above |
+| `resolveShortage` ("Resolve after restock") | none — **GAP** | `shortageCaseID` | Live: no button at all, since the task answer has only `hasOpenShortage` and cannot tell a case that waits for restock (Part 8.1). Agreed: a case that waits for restock is resolved by the Warehouse (`AdminShortageInputPlaceholder.java` line 130, Admin test tool `shortage-resolved`) | as above |
 
 ### 4.3 Notifications
 
@@ -200,9 +201,11 @@ As the Client migration's 4.7: `GET /api/shared/session`, `POST /api/shared/logi
 - **CSRF.** Every POST sends the header named by `sharedViewSessionSecurityTokenHeaderName` with
   `sharedViewSessionSecurityToken` (`http.ts`); retry once on `403 SHARED_SECURITY_TOKEN_INVALID`.
 - **Request IDs of picking changes.** Scans, reversals and per-order pickup lists need a `requestId` (UUID);
-  the backend saves the answer per order, worker and request ID and replays it for the same payload, and answers
-  `409 WAREHOUSE_REQUEST_ID_REUSED` for a different payload (`WarehousePickingCommands.java`;
-  `WarehousePickupListService.create`). The pages already make one ID per change and keep it on "Retry …"
+  the backend saves the answer per order, worker and request ID and replays it for the same payload. A different
+  payload is refused with `409 WAREHOUSE_REQUEST_ID_REUSED` for scans and reversals (`WarehousePickingCommands.java`)
+  and with `409 DELIVERY_CONFLICT` for pickup-list creation, which runs through Delivery's replay service
+  (`WarehousePickupListService.create` → `delivery/support/DeliveryCommands.java`). Save the pending change before
+  sending it, not after a failed answer (Part 8.2). The pages already make one ID per change and keep it on "Retry …"
   (`src/warehouse/lib/usePendingChange.ts`). The current page also keeps the pending change in `sessionStorage`
   under `lms-warehouse-pending:` + `[username, reference]` (`warehouse-task.js` `storedAction`), so a reload keeps
   the retry: do the same in the live build (the stand-in keeps it in memory because a reload rebuilds its world).
@@ -263,29 +266,17 @@ forwarding entries of Part 3 with `warehouse-legacy-entry.js`, and removes stale
 
 ### 7.2 Preview start and stop
 
-`compose.warehouse-preview.yaml` (model: `AdminMigrationPreview/compose.preview.yaml` and the Client one), with the
-Delivery overlay so the pickup-list endpoints exist:
-
-```yaml
-name: lms-warehouse-redesign-preview
-
-services:
-  backend:
-    ports: !override
-      - "127.0.0.1:${LMS_WAREHOUSE_PREVIEW_PORT:-18094}:8081"
-    environment:
-      SERVER_SERVLET_SESSION_COOKIE_NAME: LMS_WAREHOUSE_PREVIEW_SESSION
-      SPRING_PROFILES_ACTIVE: delivery-full,admintest
-      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/lms-warehouse-preview/,file:/lms-admin-preview/,classpath:/static/
-      LMS_BOOTSTRAP_ADMIN_RESET_ON_START: "false"
-      LMS_CLIENT_STRIPE_ENABLED: "false"
-    volumes:
-      - ./WholeSystemUI/.spring-preview:/lms-warehouse-preview:ro
-      - ./frontend/.spring-preview:/lms-admin-preview:ro
-```
+`compose.warehouse-preview.yaml` extends the Delivery integration overlay so the pickup-list endpoints exist.
+The Warehouse stack has its own `lms_warehouse_preview` database, Compose volumes, and session cookie. It enables
+the inherited Client and Delivery previews on the same database so a Delivery Worker can verify the handoff.
+See the [Compose overlay](../../compose.warehouse-preview.yaml) and [Warehouse preview record](../../WAREHOUSE_UI_PREVIEW.md)
+for the configuration, bootstrap setup and test commands.
 
 ```powershell
 npm ci --prefix WholeSystemUI
+npm ci --prefix frontend
+npm run build:preview:client --prefix WholeSystemUI
+npm run build:preview:delivery --prefix WholeSystemUI
 npm run build:preview:warehouse --prefix WholeSystemUI
 npm run build:preview --prefix frontend
 docker compose -p lms-warehouse-redesign-preview -f compose.yaml -f compose.delivery-integration.yaml -f compose.warehouse-preview.yaml up -d --build backend
@@ -300,14 +291,14 @@ docker compose -p lms-warehouse-redesign-preview -f compose.yaml -f compose.deli
 Migration 08 (`08_warehouse_picking_commands.sql`) must be applied (`Integration/docs/integration/README.md`).
 Fixtures: as Admin with Test tools, `sample-order-set` (orders of every status), `picking-order` (a task with one
 accepted scan for a named worker), `shortage-report`, `worker-with-active-work`; create the Warehouse Worker
-account (`demo-picker`) and a Delivery Worker (`demo-driver`) in Admin Users.
+account (`demo_picker`) and the two Delivery Workers (`demo_driver`, `demo_driver_2`) in Admin Users.
 
 ### 7.3 Manual test cases
 
-Run on the preview (http://127.0.0.1:18094/) as `demo-picker`, Stripe disabled, Admin test tools on.
+Run on the preview (http://127.0.0.1:18094/) as `demo_picker`, Stripe disabled, Admin test tools on.
 
 #### TC-W01 · Sign-in lands on the Overview
-1. In a private window open `/warehouse/warehouse-available-orders.html`. Sign in as `demo-picker`.
+1. In a private window open `/warehouse/warehouse-available-orders.html`. Sign in as `demo_picker`.
 2. Check the address, the menu counters and the Today block.
 
 **Expected result.** Signing in leads to `/warehouse/redesign/index.html#/warehouse/overview` (the old address
@@ -324,12 +315,15 @@ this order …") and the order stays Ready for picking; the third is accepted ("
 becomes Picking and "My orders" counts it. The raw scanned text appears nowhere on the page or in the Scan log.
 
 #### TC-W03 · Survive a lost answer
-1. On a task in progress, switch the browser offline, scan a SKU, wait for the message, switch online.
-2. Choose "Retry the same scan". Reload the page before retrying once more on a second try.
+1. On a task in progress, scan a SKU while the browser lets the request reach Spring and drops only the answer
+   (a Playwright route that fetches the request and then aborts it, Part 8.2), so the scan is saved but its answer
+   is lost.
+2. Reload the page, then choose "Retry the same scan".
 
 **Expected result.** "The answer did not arrive …" with "Retry the same scan"; every other picking control is
-blocked with "Retry the last change first." The retry returns the saved answer; the unit is counted once
-(`picking_scan_history` holds one accepted row for that request ID). After a reload the retry is still offered.
+blocked with "Retry the last change first." After the reload the retry is still offered. The retry returns the
+saved answer; the unit is counted once (`picking_scan_history` holds one accepted row for that request ID), and the
+progress and the menu counters show the new count.
 
 #### TC-W04 · Reverse a pick
 1. On a task with a picked unit, choose "Reverse pick" on its line, type a reason of 3 characters, then a real one.
@@ -342,19 +336,21 @@ goes down and `picking_scan_history` holds a `REVERSED` row with the reason and 
 2. Show the package QR, then "Create pickup list", then show the list QR.
 
 **Expected result.** Packing needs the window; after it the order is Ready for pickup, the counts are locked, the
-package label shows the package code (`ORD-…-PACKAGE`), the list QR holds `PL-<uuid>` and a Delivery Worker can
-claim it with that QR on the Delivery pages.
+package label shows the package code the server sent, the list QR holds `PL-<uuid>` and stays available on the
+task, and the Delivery Worker the list is assigned to (by the workload rule, `DELIVERY_MIGRATION_FOR_CODEX.md`
+Part 8.2) claims it with that QR on this preview's Delivery pages.
 
 #### TC-W06 · Another worker's task and a shortage
-1. As Admin use test tool `worker-with-active-work`; as `demo-picker` open that order's task address.
-2. Use `shortage-report` on one of `demo-picker`'s orders and open its task.
+1. As Admin use test tool `worker-with-active-work`; as `demo_picker` open that order's task address.
+2. Use `shortage-report` on one of `demo_picker`'s orders and open its task.
 
 **Expected result.** The other worker's task is refused ("… is being picked by another worker.") with a link to the
-order. The task with a shortage case shows "A shortage case of this order waits for an Admin decision." and
-Confirm packing stays blocked; "Report shortage" and "Resolve after restock" are blocked as not connected.
+order. The task with a shortage case shows "A shortage case of this order waits for an Admin decision.",
+Confirm packing stays blocked (`canConfirmPacking` false), and "Report shortage" is blocked as not connected.
+There is no "Resolve after restock" button on the live page (Part 8.1).
 
 #### TC-W07 · Notifications and history
-1. As Admin reassign a task to `demo-picker` (Admin order page). Open Notifications; mark one and then all as read.
+1. As Admin reassign a task to `demo_picker` (Admin order page). Open Notifications; mark one and then all as read.
 2. Open All orders history, search an order reference, filter by status, open the order and its QR.
 
 **Expected result.** "Task assigned to you" with the flag New; the counter falls to 0. The history keeps the
@@ -370,10 +366,9 @@ checked in turn; the progress count, the items and Confirm packing are reachable
 
 ### 7.4 Scripts of `tests/` against the preview
 
-- `python tests/a11y_scan.py warehouse 1440 900` and `python tests/screenshots.py warehouse 390 844 <folder>` with
-  `LMS_UI_BASE=http://127.0.0.1:18094/warehouse/redesign/index.html`, after adding a `warehouse-live` entry to
-  `tests/roles.py` with the preview's account and order references (the sample references such as `ORD-10261`
-  exist only in the stand-in). Log in on the live site goes through `/shared/shared-login.html`.
+- `python tests/a11y_scan.py warehouse-live 1440 900` and `python tests/screenshots.py warehouse-live 390 844 <folder>`
+  use the preview's account and order references from the environment. Run both checks at 390 and 1440 px.
+  Login goes through `/shared/shared-login.html`. The [preview record](../../WAREHOUSE_UI_PREVIEW.md) lists the variables.
 - `tests/flows_warehouse.py` checks the stand-in end to end (it uses the stand-in's test tools); run it with
   `npm run dev` before and after the adapter work to prove the pages did not change. The Client checks
   (`tests/flows_client.py`) must still pass.
@@ -390,3 +385,59 @@ checked in turn; the progress count, the items and Confirm packing are reachable
    returns, 4.6 stock) or schedules the endpoints.
 5. Then switch: `SharedStartPageRule` `WAREHOUSE_WORKER` → `/warehouse/redesign/index.html#/warehouse/overview`;
    replace the old Warehouse page files with the forwarding entries; keep the old `.js` files one release for rollback.
+
+---
+
+## 8. Answers to Codex's first review (2026-12-02)
+
+Codex's read-only review listed corrections and asked one question. The answer and the accepted corrections are
+final. The lines they change (the opening note, the Part 3 GAP numbers, "Resolve after restock" in Part 4.2, the
+request IDs in Part 5, the account names in Part 7, TC-W03, TC-W05, TC-W06 and Part 7.4) already match.
+
+### 8.1 TC-W06: the shortage notice on the live task
+
+**The generic notice and a blocked "Report shortage" only; no "Resolve after restock" button.** This is Codex's
+recommendation. `WarehouseViewPickingTaskResponse` gives only `hasOpenShortage`, so the page cannot tell a case
+that waits for an Admin decision from one that waits for restock. A blocked Resolve button would point at a step
+that may not apply to the case and would sit on every task with a shortage as a dead control. Confirm packing
+follows `canConfirmPacking`. When the team adds a Warehouse read of shortage cases with their status (GAP 4.2),
+the button returns for cases that wait for restock, as in the stand-in.
+
+### 8.2 The corrections Codex listed: accepted
+
+All accepted as Codex described them, within these limits:
+
+1. **Routing.** Give the Warehouse the same base-specific live routing and session guard as the Delivery. Add a
+   preview-only flag beside the Client and Delivery ones:
+   `lms.shared.warehouse-preview-enabled=${LMS_WAREHOUSE_PREVIEW_ENABLED:false}` in `application.properties`, read in
+   `SharedLoginService` and passed to `SharedStartPageRule` as the Delivery preview did (commit `4388eae`). With it
+   on, sign-in and the shared Welcome link go to `#/warehouse/overview` and the six old addresses forward on 18094.
+   It is off by default, so no other stack changes. A signed-out bookmark goes through sign-in to the Overview;
+   reopened while signed in, it reaches its page (as in Client Part 8.2).
+2. **Picking and pickup lists.** Use the server's `canConfirmPacking` and package code, never a sample `PKG-…`
+   code. Keep the order's list QR on the task. If reading the order's list fails, show the failure and offer no
+   "Create pickup list"; when `delivery-full` is off, say that list creation is unavailable. Remove the link to list
+   details from the live build (no Warehouse endpoint; GAP 4.4). This changes what the page reads, not its design.
+3. **Retries and counters.** Save the pending change in `sessionStorage` (the key of Part 5) before sending it,
+   keep it after a reload, and keep "Retry the same scan" on a packed task while a change is pending. After every
+   accepted write, read the task, the menu counters and the Today block again.
+4. **Privacy in the Scan log.** Show only codes the page recognises (a SKU of the order, the package code, a list
+   code). Mask any other text from the server, including values Spring quotes in a refusal, with the shared helpers
+   of `src/shared/lib/privacy.ts` (`hidePrivateValue`, `displayCode`), so a scanned phone number or address never
+   shows. TC-W02 already expects this.
+5. **Conflict codes.** `DELIVERY_CONFLICT` for a reused pickup-list request ID, `WAREHOUSE_REQUEST_ID_REUSED` for
+   scans and reversals (Part 5 corrected).
+6. **Accounts.** `demo_picker`, `demo_driver` and `demo_driver_2`: the Admin username rule is `[A-Za-z0-9_]{4,30}`
+   (`AdminUserRule.java` line 28). Corrected here and in `DELIVERY_MIGRATION_FOR_CODEX.md`.
+7. **TC-W03.** Let Spring save the scan and drop only its answer, then reload and retry. Offline mode stops the
+   request before it reaches Spring, so it cannot prove that a retry records the scan once.
+8. **TC-W05.** Use the Delivery Worker the list is assigned to, on the same preview database.
+9. **Visual scripts.** Add an authenticated `warehouse-live` mode to `a11y_scan.py` and `screenshots.py`, as
+   `delivery-live` was added.
+10. **Part 3.** The pickup-list, returns and stock rows point to GAP 4.4, 4.5 and 4.6 (corrected).
+
+Where to work, as Part 2 item 6 says: a local clone of `GrandProject/DeliveryMigrationPreview/` at
+`GrandProject/WarehouseMigrationPreview/`, branch `warehouse-react-preview` from `delivery-react-preview` at
+`4388eae`. Leave the Client and Delivery clones and their previews untouched; merge (not rebase) any later fixes
+from those branches. Change shared files (`App.tsx`, `http.ts`, the test scripts) only as far as the Warehouse
+needs; `tests/flows_client.py` and `tests/flows_delivery.py` must still pass. Push only when the owner says so.

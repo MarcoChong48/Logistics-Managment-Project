@@ -7,7 +7,7 @@ import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { HashRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { ToastProvider, useToast } from "./shared/components/Toast";
 import { Button } from "./shared/components/ui";
-import { DELIVERY_LIVE, LIVE_LOGIN_PAGE, LIVE_PASSWORD_PAGE, LIVE_WELCOME_PAGE, LMS_LIVE } from "./shared/liveMode";
+import { DELIVERY_LIVE, LIVE_LOGIN_PAGE, LIVE_PASSWORD_PAGE, LIVE_WELCOME_PAGE, LMS_LIVE, WAREHOUSE_LIVE } from "./shared/liveMode";
 import { ACCESS_DENIED_PAGE, cancelLiveSessionCheck, hideLiveClient, leaveLiveClient, listenForLiveSessionChanges, refreshLiveSession, useLiveSessionState } from "./shared/liveSession";
 import { db, useDbVersion } from "./sample/store";
 import type { Role } from "./sample/types";
@@ -134,7 +134,13 @@ function RequireRole({ role, children }: { role: Role; children: ReactNode }) {
   return <>{children}</>;
 }
 
-function RequireLiveRole({ role, children }: { role: "CLIENT" | "DELIVERY_WORKER"; children: ReactNode }) {
+const liveRoleHeading = {
+  CLIENT: "Could not open the Client portal",
+  DELIVERY_WORKER: "Could not open the Delivery workspace",
+  WAREHOUSE_WORKER: "Could not open the Warehouse workspace",
+};
+
+function RequireLiveRole({ role, children }: { role: keyof typeof liveRoleHeading; children: ReactNode }) {
   const state = useLiveSessionState();
   const [concealed, setConcealed] = useState(true);
   const toast = useToast();
@@ -190,7 +196,7 @@ function RequireLiveRole({ role, children }: { role: "CLIENT" | "DELIVERY_WORKER
   if (state.status === "error") {
     return (
       <main className="space-y-4 px-8 py-10">
-        <h1 className="text-page-title font-bold">{role === "CLIENT" ? "Could not open the Client portal" : "Could not open the Delivery workspace"}</h1>
+        <h1 className="text-page-title font-bold">{liveRoleHeading[role]}</h1>
         <p role="alert">{state.message}</p>
         <Button level="main" onClick={async () => {
           await refreshLiveSession(role);
@@ -213,6 +219,12 @@ function DeliveryAccess({ children }: { children: ReactNode }) {
     : <RequireRole role="DELIVERY_WORKER">{children}</RequireRole>;
 }
 
+function WarehouseAccess({ children }: { children: ReactNode }) {
+  return WAREHOUSE_LIVE
+    ? <RequireLiveRole role="WAREHOUSE_WORKER">{children}</RequireLiveRole>
+    : <RequireRole role="WAREHOUSE_WORKER">{children}</RequireRole>;
+}
+
 function LiveSharedPage({ address }: { address: string }) {
   useEffect(() => leaveLiveClient(address), [address]);
   return null;
@@ -220,7 +232,13 @@ function LiveSharedPage({ address }: { address: string }) {
 
 function Home() {
   useDbVersion();
-  return <Navigate to={DELIVERY_LIVE ? "/delivery/overview" : LMS_LIVE ? "/client/overview" : startPageOf(db.session)} replace />;
+  const liveStart = {
+    CLIENT: "/client/overview",
+    DELIVERY_WORKER: "/delivery/overview",
+    WAREHOUSE_WORKER: "/warehouse/overview",
+  };
+  const role = WAREHOUSE_LIVE ? "WAREHOUSE_WORKER" : DELIVERY_LIVE ? "DELIVERY_WORKER" : "CLIENT";
+  return <Navigate to={LMS_LIVE ? liveStart[role] : startPageOf(db.session)} replace />;
 }
 
 const loading = <p className="px-8 py-10 text-ink-muted">Loading the page…</p>;
@@ -236,7 +254,7 @@ export function App() {
             <Route path="/login" element={LMS_LIVE ? <LiveSharedPage address={LIVE_LOGIN_PAGE} /> : <LoginPage />} />
             <Route path="/change-password" element={LMS_LIVE ? <LiveSharedPage address={LIVE_PASSWORD_PAGE} /> : <ChangePasswordPage />} />
             <Route path="/welcome" element={LMS_LIVE ? <LiveSharedPage address={LIVE_WELCOME_PAGE} /> : <WelcomePage />} />
-            {!DELIVERY_LIVE && <Route
+            {!DELIVERY_LIVE && !WAREHOUSE_LIVE && <Route
               path="/client"
               element={
                 <ClientAccess>
@@ -256,13 +274,13 @@ export function App() {
               <Route path="test-tools" element={!LMS_LIVE && db.testModeIsEnabled ? <ClientTestToolsPage /> : <ClientNotFoundPage />} />
               <Route path="*" element={<ClientNotFoundPage />} />
             </Route>}
-            {!LMS_LIVE && (
+            {(!LMS_LIVE || WAREHOUSE_LIVE) && (
                 <Route
                   path="/warehouse"
                   element={
-                    <RequireRole role="WAREHOUSE_WORKER">
+                    <WarehouseAccess>
                       <WarehouseFrame />
-                    </RequireRole>
+                    </WarehouseAccess>
                   }
                 >
                   <Route index element={<Navigate to="/warehouse/overview" replace />} />
@@ -279,7 +297,7 @@ export function App() {
                   <Route path="history" element={<WarehouseHistoryPage />} />
                   <Route path="history/:reference" element={<WarehouseOrderPage />} />
                   <Route path="scan-log" element={<WarehouseScanLogPage />} />
-                  <Route path="test-tools" element={db.testModeIsEnabled ? <WarehouseTestToolsPage /> : <WarehouseNotFoundPage />} />
+                  <Route path="test-tools" element={!WAREHOUSE_LIVE && db.testModeIsEnabled ? <WarehouseTestToolsPage /> : <WarehouseNotFoundPage />} />
                   <Route path="*" element={<WarehouseNotFoundPage />} />
                 </Route>
             )}

@@ -8,7 +8,8 @@ import { RoleFrame, type MenuGroup } from "../shared/components/Frame";
 import { MenuToday } from "../shared/components/QueuePanel";
 import { db } from "../sample/store";
 import { useLoad } from "../shared/lib/useLoad";
-import { readActivity, readSummary, readWarehouseWork } from "./api/warehouse";
+import { WAREHOUSE_LIVE } from "../shared/liveMode";
+import { connected, readActivity, readSummary, readWarehouseWork } from "./api/warehouse";
 
 const ICON = "size-[18px] shrink-0";
 
@@ -16,6 +17,7 @@ export function WarehouseFrame() {
   const summary = useLoad(readSummary, []);
   const work = useLoad(readWarehouseWork, []);
   const activity = useLoad(readActivity, []);
+  const showTestTools = !WAREHOUSE_LIVE && db.testModeIsEnabled;
   const mine = summary.data?.myTaskCount ?? 0;
   const available = summary.data?.availableOrderCount ?? 0;
   const unread = summary.data?.unreadAdminNotificationCount ?? 0;
@@ -31,8 +33,8 @@ export function WarehouseFrame() {
         entries: [
           { to: "/warehouse/tasks", label: "My orders", icon: <ListChecks aria-hidden="true" className={ICON} />, counter: mine, counterLabel: `My orders, ${mine} in progress` },
           { to: "/warehouse/available", label: "Available orders", icon: <PackageOpen aria-hidden="true" className={ICON} />, counter: available, counterLabel: `Available orders, ${available} ready for picking` },
-          { to: "/warehouse/pickup-lists", label: "Pickup lists", icon: <Truck aria-hidden="true" className={ICON} />, counter: lists, counterLabel: `Pickup lists, ${lists} waiting` },
-          { to: "/warehouse/returns", label: "Returns", icon: <Undo2 aria-hidden="true" className={ICON} />, counter: returns, counterLabel: `Returns, ${returns} to receive` },
+          { to: "/warehouse/pickup-lists", label: "Pickup lists", icon: <Truck aria-hidden="true" className={ICON} />, counter: connected.pickupListsPage ? lists : undefined, counterLabel: connected.pickupListsPage ? `Pickup lists, ${lists} waiting` : undefined },
+          { to: "/warehouse/returns", label: "Returns", icon: <Undo2 aria-hidden="true" className={ICON} />, counter: connected.returns ? returns : undefined, counterLabel: connected.returns ? `Returns, ${returns} to receive` : undefined },
           { to: "/warehouse/notifications", label: "Notifications", icon: <Bell aria-hidden="true" className={ICON} />, counter: unread, counterLabel: `Notifications, ${unread} unread` },
         ],
       },
@@ -44,9 +46,9 @@ export function WarehouseFrame() {
           { to: "/warehouse/scan-log", label: "Scan log", icon: <ScanLine aria-hidden="true" className={ICON} /> },
         ],
       },
-      ...(db.testModeIsEnabled ? [{ label: "Testing", entries: [{ to: "/warehouse/test-tools", label: "Test tools", icon: <FlaskConical aria-hidden="true" className={ICON} /> }] }] : []),
+      ...(showTestTools ? [{ label: "Testing", entries: [{ to: "/warehouse/test-tools", label: "Test tools", icon: <FlaskConical aria-hidden="true" className={ICON} /> }] }] : []),
     ],
-    [mine, available, lists, returns, unread],
+    [mine, available, lists, returns, unread, showTestTools],
   );
 
   const total = packedToday + mine;

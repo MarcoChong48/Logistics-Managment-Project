@@ -1,0 +1,29 @@
+name: lms-warehouse-redesign-preview
+
+services:
+  db:
+    environment:
+      POSTGRES_DB: lms_warehouse_preview
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lms -d lms_warehouse_preview"]
+
+  delivery-migrate:
+    environment:
+      PGDATABASE: lms_warehouse_preview
+
+  backend:
+    ports: !override
+      - "127.0.0.1:${LMS_WAREHOUSE_PREVIEW_PORT:-18094}:8081"
+    environment:
+      SERVER_SERVLET_SESSION_COOKIE_NAME: LMS_WAREHOUSE_PREVIEW_SESSION
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/lms_warehouse_preview
+      SPRING_PROFILES_ACTIVE: delivery-full,admintest
+      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/lms-warehouse-preview/,file:/lms-admin-preview/,classpath:/static/
+      LMS_BOOTSTRAP_ADMIN_RESET_ON_START: "false"
+      LMS_CLIENT_PREVIEW_ENABLED: "true"
+      LMS_DELIVERY_PREVIEW_ENABLED: "true"
+      LMS_WAREHOUSE_PREVIEW_ENABLED: "true"
+      LMS_CLIENT_STRIPE_ENABLED: "false"
+    volumes:
+      - ./WholeSystemUI/.spring-preview:/lms-warehouse-preview:ro
+      - ./frontend/.spring-preview:/lms-admin-preview:ro

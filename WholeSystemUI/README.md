@@ -268,6 +268,8 @@ text output of each run: `test-output/warehouse/*.txt`.
 function map (every function of `src/warehouse/api/warehouse.ts` with its endpoint and source file, and the GAP list),
 the rules the live backend enforces, the test tools, and the review and cutover plan (preview on port 18094).
 
+The [Warehouse preview record](../WAREHOUSE_UI_PREVIEW.md) has startup steps and verified cases.
+
 ### Decisions recorded by this chat
 
 - The first accepted scan claims an available order (the backend's rule); there is no separate "Start picking" request.
