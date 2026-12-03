@@ -179,9 +179,10 @@ file it was read from.
 | Warehouse Worker | Finished and checked 2026-11-23 by the controlling chat: build passes; `tests/flows_warehouse.py` 113 of 113 at 1440 and 111 of 111 at 390 px; `tests/flows_client.py` still 68 of 68 at both widths |
 | Delivery Worker | Finished and checked 2026-12-01 by the controlling chat: build passes; `tests/flows_delivery.py` 97 of 97 at 1440 and 98 of 98 at 390 px; Warehouse 113 of 113 and 111 of 111, Client 68 of 68 at both widths still pass |
 
-All three systems are redesigned. The next step is the Codex migration, one system at a time in the order
-Client, Delivery, Warehouse (changed 2026-12-01, Section 8), each from its file in `migration/`. The Client preview
-is built (`GrandProject/ClientMigrationPreview/`, waiting for sign-off); the Delivery one is next.
+Client, Delivery, and Warehouse have all been migrated to the live Spring backend in that order. The Warehouse
+preview at `c627034` includes the Admin and shared pages and both earlier migrations. The four workspaces run
+together on port 18096 in the [combined preview](../COMBINED_UI_PREVIEW.md). Team sign-off is pending before
+cutover.
 
 ## 8. Decisions taken after the chats
 
@@ -195,3 +196,6 @@ is built (`GrandProject/ClientMigrationPreview/`, waiting for sign-off); the Del
 | 2026-12-01 | Codex (Client review): coming back from the hosted payment page while Stripe is off in the preview | Built now: an absolute return address without `#` (`/client/redesign/payment-return.html`), a pending order reference kept in the tab, and the Pay page checks the order every 3 s for 2 minutes. Tested by hand-written entries (TC-C09); a real Stripe Sandbox run is left for the team. Part 8.3 |
 | 2026-12-01 | Codex (Delivery review): where the 18095 preview starts, with the Warehouse migration not started and the Client sign-off open | Branch `delivery-react-preview` from `client-react-preview` at `56c5fdb`, in a local clone `GrandProject/DeliveryMigrationPreview/`. The migration order is now Client, Delivery, Warehouse; the Warehouse migration later starts from `delivery-react-preview`. `DELIVERY_MIGRATION_FOR_CODEX.md` Part 8.1 |
 | 2026-12-01 | Codex (Delivery review): lists with two and three packages for TC-D03 and TC-D04, and who gets the replacement list | Seeded in the preview database only: packages reach "ready" through the real pages, and the script writes only the list rows `createList` writes; the backend assigns them. The replacement list follows the workload rule and can go back to the closing worker, so TC-D03 is corrected. Whether to leave that worker out is the Delivery owner's call. Part 8.2 |
+| 2026-12-02 | Codex (Warehouse review): on a live task with a shortage, show a blocked "Resolve after restock" button or not | Not shown: the generic notice, Confirm packing blocked and "Report shortage" blocked. The task answer has only `hasOpenShortage`, so the page cannot tell which case waits for restock. `WAREHOUSE_MIGRATION_FOR_CODEX.md` Part 8.1 |
+| 2026-12-02 | Codex (Warehouse review): ten corrections (preview flag and routing, server values on the picking task, saved retries, Scan log masking, conflict codes, account names without hyphens, TC-W03, TC-W05, live visual scripts, Part 3 numbers) | All accepted; the file is corrected to match. The preview flag follows the Client and Delivery ones and is off by default. Work in a local clone `GrandProject/WarehouseMigrationPreview/` from `delivery-react-preview` at `4388eae`. Part 8.2 |
+| 2026-12-03 | Codex (combined review): run all four redesigned workspaces together | `combined-react-preview` starts from Warehouse `c627034` and uses a separate combined Compose project with one Spring origin and PostgreSQL database. See the [combined runbook](../COMBINED_UI_PREVIEW.md). |

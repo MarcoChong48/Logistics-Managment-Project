@@ -1,10 +1,14 @@
-# Logistics Management System · Admin
+# Logistics Management System
+
+Start the [combined React preview](COMBINED_UI_PREVIEW.md) to use Admin, Client, Warehouse and Delivery on one Spring server and one PostgreSQL database. The combined sign-in is at [127.0.0.1:18096](http://127.0.0.1:18096/).
+
+## Role and legacy references
 
 For the combined Client, Warehouse, Delivery, and Admin stack, see the [integration handoff](docs/integration/README.md).
 
 For the Admin and shared React preview, see the [Admin UI preview](ADMIN_UI_PREVIEW.md). See the [Client UI preview](CLIENT_UI_PREVIEW.md) for the integrated local stack and its verification.
 
-See the [Delivery UI preview](DELIVERY_UI_PREVIEW.md) for the isolated Delivery migration and acceptance fixtures.
+See the [Delivery UI preview](DELIVERY_UI_PREVIEW.md) and [Warehouse UI preview](WAREHOUSE_UI_PREVIEW.md) for their separate migrations and acceptance fixtures.
 
 `feature/admin-system` contains the Admin module and shared sign-in for the team's Logistics Management System. It builds on `feature/database-setup` using Java 21, Spring Boot 4.1.2, PostgreSQL 17, and Docker Compose.
 
@@ -41,7 +45,7 @@ Use these references to build another role in the shared application. [Team inte
 | 8 | Refund problems | Passed |
 | 9 | Dashboard and final checks | Passed |
 
-## Set up and test locally
+## Set up the standalone legacy Admin branch
 
 1. Download the [Admin branch ZIP](https://github.com/MarcoChong48/Logistics-Managment-Project/archive/refs/heads/feature/admin-system.zip) and extract it.
 2. Give your AI coding assistant the **entire unzipped project folder** by opening it as the assistant's workspace. Select the folder containing `compose.yaml`, `backend/`, and `database/`. Do this before creating `.env`. Ask the assistant to read `ADMIN_README.md` and help you start and test the Admin system.

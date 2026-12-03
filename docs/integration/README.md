@@ -1,5 +1,7 @@
 # LMS integration handoff
 
+For the four redesigned workspaces, use the [combined React preview](../../COMBINED_UI_PREVIEW.md) on port 18096. This handoff describes the legacy integration stack.
+
 Use the local integration checkout with Docker Desktop in Linux-container mode. Java 21 runs the Maven checks. Node.js 22 with Chrome or Edge runs the browser checks.
 
 ## Start the local stack
