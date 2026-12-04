@@ -27,7 +27,7 @@ The production assets are staged for Spring under `.spring-preview/`. Spring ser
 | `src/pages/` | Admin and shared screens |
 | `scripts/stage-spring-preview.mjs` | Stages the React output at the related Spring resource paths |
 
-`tests/flows_live.py` and `tests/live_visual.py` check the pages on the live preview of port 18097 ([preview guide](../ADMIN_UI_PREVIEW.md)). The other scripts under `tests/` were written for the original stand-in API and serve as design reference, and so do `src/api/seed.ts`, `store.ts`, `queries.ts`, `actions.ts` and `testTools.ts`, of which the pages use only two types.
+`tests/flows_live.py` and `tests/live_visual.py` check the pages on the live preview of port 18097 ([preview guide](../ADMIN_UI_PREVIEW.md)). The other scripts under `tests/` were written for the original stand-in API and serve as design reference.
 
 ## Responsive layouts
 

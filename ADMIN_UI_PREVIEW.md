@@ -26,10 +26,15 @@ Check them with the preview running. The scripts sign in with the ignored `.env`
 
 ```powershell
 python frontend/tests/flows_live.py 1440 900
+python frontend/tests/flows_live.py 390 844
 python frontend/tests/live_visual.py 390 844
 ```
 
-On 5 December 2026 the flows passed 74 of 74 checks at 390 and at 1440 px. The screenshots, the layout check and the accessibility scan of 31 pages and windows were clean at 390, 768, 1024 and 1440 px. [Design plan](frontend/design-system/lms-admin/DESIGN_PLAN_CHANGES.md) · [Critique](frontend/design-system/lms-admin/CRITIQUE_2026-12-05.md)
+Run `flows_live.py` against an isolated preview if anyone else is testing. The script uses the user-status tool to disable the active Delivery Workers briefly and restores their accounts after the check. Set `LMS_PREVIEW_URL` to point the script to that instance.
+
+On 5 December 2026 the live Chromium flows passed 75 of 75 checks at 1440 px and 77 of 77 at 390 px. They covered the failed-picking notice, its read state, and the sample order's picking cancellation timeline. The phone run also checked that a 40-character order reference fits the order page and status dialog at 320, 375 and 390 px, with “Log out” on one line. The sample-order tool showed all thirteen statuses on a 390 px screen, including “Awaiting Warehouse”.
+
+The earlier screenshots, layout check and accessibility scan of 31 pages and windows were clean at 390, 768, 1024 and 1440 px. [Design plan](frontend/design-system/lms-admin/DESIGN_PLAN_CHANGES.md) · [Critique](frontend/design-system/lms-admin/CRITIQUE_2026-12-05.md)
 
 ## Verification on 23 November 2026
 

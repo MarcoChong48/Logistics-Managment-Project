@@ -10,6 +10,7 @@ picking and a paid client order come from test accounts that do their own role's
 import re
 import sys
 import traceback
+from contextlib import ExitStack
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -184,6 +185,8 @@ def refund_and_cancel():
     open_order(reference)
     band = page.get_by_role("region", name="Picking failed")
     check("Picking failed: the band says why", "Items missing" in band.inner_text() and "missing" in band.inner_text())
+    expect(page.get_by_text("Picking cancelled: Items missing.", exact=True)).to_be_visible()
+    check("Sample order: the timeline records why picking was cancelled", True)
     band.get_by_role("button", name="Refund and cancel").click()
     expect(window().get_by_label("New status")).to_have_value("CANCELLED")
     window().get_by_text("The client is refunded HKD 65.00 in full.").wait_for()
@@ -221,7 +224,7 @@ def delivery_stages():
     for label, status in (("With the Delivery Worker", "Delivery failed"), ("Awaiting Warehouse", "Awaiting Warehouse"), ("Ready for redelivery", "Ready for redelivery")):
         stages.get_by_role("button", name=re.compile(f"^{label}")).click()
         settled()
-        reference = sample[status] if status in sample else sample["Awaiting warehouse"]
+        reference = sample[status]
         check(f"Delivery cases: the stage “{label}”", seen(page.locator("[id^=row-delivery]").get_by_role("link", name=reference)))
     text = main_text()
     check("Delivery cases: the request actions are gone", not any(word in text for word in ("Record request", "Approve redelivery", "Send reminder")))
@@ -302,16 +305,20 @@ def notifications():
     reference = sample["Cancelled by a worker"]
     go("notifications", "Notifications")
     notice = page.get_by_role("listitem").filter(has_text=f"Picking failed for {reference}: refund and cancel.")
-    check("Notifications: the failed picking is told", notice.get_by_text("New", exact=True).is_visible())
-    notice.get_by_role("link", name=f"Open order {reference}").click()
+    unread = notice.get_by_text("New", exact=True)
+    open_notice = notice.get_by_role("link", name=f"Open order {reference}")
+    expect(unread).to_be_visible()
+    check("Notifications: the failed picking is told", True)
+    open_notice.click()
     page.get_by_role("heading", level=1, name=re.compile(reference)).wait_for()
     settled()
     text = main_text()
     check("Notifications: its order shows who cancelled picking", warehouse_name in text and "Picking cancelled: Items missing." in text)
     page.get_by_role("link", name="Back to notifications").click()
     page.get_by_role("heading", level=1, name="Notifications").wait_for()
-    settled()
-    check("Notifications: opening the order marked it as read", notice.get_by_text("New", exact=True).count() == 0)
+    expect(open_notice).to_be_visible()
+    expect(unread).to_have_count(0)
+    check("Notifications: opening the order marked it as read", True)
     page.get_by_role("button", name="Mark all as read").click()
     expect(page.get_by_text("No unread notification.")).to_be_visible()
     check("Notifications: mark all as read", api.get("/api/admin/menu-counters")["adminViewMenuCounterUnreadNotificationCount"] == 0)
@@ -322,12 +329,13 @@ def no_delivery_worker():
     reference = sample["Picking"]
     workers = [w["username"] for w in api.get("/api/admin/held-packages/worker-workload")["adminViewDeliveryWorkerWorkloadRowList"]]
 
-    def switch(status):
-        for username in workers:
-            api.tool("user-status", {"adminTemporarySetUserStatusUsername": username, "adminTemporarySetUserStatusAccountStatus": status})
+    def switch(username, status):
+        api.tool("user-status", {"adminTemporarySetUserStatusUsername": username, "adminTemporarySetUserStatusAccountStatus": status})
 
-    switch("INACTIVE")
-    try:
+    with ExitStack() as restore_workers:
+        for username in workers:
+            switch(username, "INACTIVE")
+            restore_workers.callback(switch, username, "ACTIVE")
         open_order(reference)
         page.get_by_role("button", name="Change status", exact=True).click()
         option = window().locator("option[value=SHIPPED]")
@@ -339,19 +347,19 @@ def no_delivery_worker():
         check("The order page says so first", seen(page.get_by_role("region", name=re.compile(r"^Package \d+ waits for a Delivery Worker$"))))
         go("delivery-cases", "Delivery cases")
         check("Delivery cases leads to the Delivery Workers", seen("No Delivery Worker is active.") and page.get_by_role("link", name="Open Delivery Workers").is_visible())
-    finally:
-        switch("ACTIVE")
     package = api.get(f"/api/admin/orders/{order(reference)}")["adminViewOrderPackage"]["packageID"]
     page.reload()
     settled()
-    page.get_by_role("button", name=f"Assign Delivery Worker to package {package}", exact=True).click()
+    assign = page.get_by_role("button", name=f"Assign Delivery Worker to package {package}", exact=True)
+    assign.click()
     window().get_by_label("Delivery Worker").wait_for()
     window().get_by_label("Reason").fill("Free this morning.")
     window().get_by_role("button", name="Assign Delivery Worker").click()
     expect(window()).to_have_count(0)
     settled()
     check("The Admin assigns the waiting package", api.get(f"/api/admin/orders/{order(reference)}")["adminViewOrderPackage"]["assignedDeliveryUserID"] is not None)
-    check("The waiting list is gone", page.get_by_role("heading", name="Waiting for a Delivery Worker").count() == 0)
+    expect(assign).to_have_count(0)
+    check("The assigned package is gone from the waiting list", True)
 
 
 def pick_again():
@@ -406,18 +414,36 @@ def users_logs_tools():
 
 
 def long_reference():
-    client_name, client_api = live.person(api, "CLIENT")
+    _, client_api = live.person(api, "CLIENT")
     reference = live.client_order(client_api)
+    assert len(reference) == 40
     go(f"orders?q={reference}", "Orders")
     page.get_by_role("link", name=reference).click()
     page.get_by_role("heading", level=1, name=re.compile(reference)).wait_for()
-    page.get_by_role("button", name="Change status", exact=True).click()
-    window().get_by_label("New status").select_option("SHIPPED")
-    window().locator("section li").first.wait_for()
-    page.wait_for_timeout(200)
-    wide = page.evaluate("[document.documentElement, document.querySelector('dialog[open] > div')].some((e) => e.scrollWidth > e.clientWidth + 1)")
-    check("A real client order with a long reference fits the page and the window", not wide)
-    window().get_by_role("button", name="Close").click()
+    sizes = [(WIDTH, HEIGHT)]
+    if PHONE:
+        sizes.extend(size for size in [(375, 812), (320, 720)] if size[0] != WIDTH)
+
+    for width, height in sizes:
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("document.fonts.ready")
+        header = page.locator("header").first
+        expect(header.get_by_text("Test mode", exact=True)).to_be_visible()
+        logout_fits = header.get_by_role("button", name="Log out", exact=True).evaluate("""button => {
+            const label = document.createRange();
+            label.selectNodeContents(button.querySelector('span'));
+            const lines = [...label.getClientRects()].filter(box => box.width > 0);
+            const right = button.getBoundingClientRect().right;
+            return lines.length === 1 && lines[0].right <= right && right <= document.documentElement.clientWidth;
+        }""")
+        page.get_by_role("button", name="Change status", exact=True).click()
+        expect(window().get_by_role("heading", level=2)).to_contain_text(reference)
+        window().get_by_label("New status").select_option("SHIPPED")
+        expect(window().locator("section")).to_have_attribute("aria-busy", "false")
+        wide = page.evaluate("""() => [document.documentElement, ...document.querySelectorAll('dialog[open] > div, dialog[open] > div > div')]
+            .some(e => e.scrollWidth > e.clientWidth + 1)""")
+        check(f"The 40-character reference and single-line Log out fit at {width} px", logout_fits and not wide)
+        window().get_by_role("button", name="Close").click()
 
 
 with sync_playwright() as p:

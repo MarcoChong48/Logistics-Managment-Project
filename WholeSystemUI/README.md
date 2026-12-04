@@ -172,6 +172,8 @@ python tests/states.py warehouse 1440 900 test-output/warehouse/states/1440     
 python tests/a11y_scan.py warehouse 390 844                                             # also 1440 900
 ```
 
+Run `python tests/flows_warehouse_live.py` from `WholeSystemUI` against [Changes Preview](../CHANGES_PREVIEW.md). This run creates local test fixtures and verifies that the worker assigned at packing collects the package by ID in Delivery. Set `LMS_PREVIEW_URL` and `LMS_CHANGES_TEST_PROJECT` together if you run a separate Changes Preview test stack.
+
 Results, decisions and open points: `GrandProject/WholeSystemUI/changes/handover/WAREHOUSE_PAGES_HANDOVER.md`. Design records:
 `design/DESIGN_PLAN_WAREHOUSE_CHANGES.md`, `design/critique/warehouse/` and `design/WEB_GUIDELINES_REVIEW_WAREHOUSE.md`.
 
@@ -220,6 +222,8 @@ python tests/screenshots.py delivery 390 844 test-output/delivery/screenshots/39
 python tests/states.py delivery 390 844 test-output/delivery/states/390             # also 1440 900
 python tests/a11y_scan.py delivery 390 844                                          # also 1440 900
 ```
+
+Run `python tests/flows_delivery_live.py` against Changes Preview with disposable orders and accounts. Supply `LMS_DELIVERY_PREVIEW_DRIVER`, `LMS_DELIVERY_PREVIEW_OTHER_DRIVER` and `LMS_DELIVERY_PREVIEW_ADMIN` credentials with `_USERNAME` and `_PASSWORD` suffixes. The first driver needs two packages to collect and two collected packages to start. The second driver needs at least one package to collect, or two for `--with-camera` (requires Python `qrcode`). Use `--visual-only` for screenshots and layout checks without changing the orders. That run needs a pending collection and an active delivery for the selected driver.
 
 Results, decisions and open points: `GrandProject/WholeSystemUI/changes/handover/DELIVERY_PAGES_HANDOVER.md`. Design records:
 `design/DESIGN_PLAN_DELIVERY_CHANGES.md`, `design/critique/delivery/` and `design/WEB_GUIDELINES_REVIEW_DELIVERY.md`.

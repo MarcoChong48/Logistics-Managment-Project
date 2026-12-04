@@ -22,11 +22,7 @@ TOUCH_TARGETS = """() => [...document.querySelectorAll('main button, main a[href
 
 def pages_for_workspace(workspace):
     pages = list(ROLES["delivery-live"]["pages"])
-    pickup = next((item for item in workspace["pickupLists"] if item["status"] == "CLAIMED"), None)
-    pickup = pickup or next(iter(workspace["pickupLists"]), None)
     task = next((item for item in workspace["tasks"] if item["canDeliver"]), None)
-    if pickup:
-        pages.append(("04-pickup-list", f"#/delivery/pickup/{quote(pickup['id'])}", "driver"))
     if task:
         detail = f"#/delivery/deliveries/{quote(task['orderReference'])}"
         pages.extend([
@@ -40,7 +36,9 @@ def pages_for_workspace(workspace):
 def scan_pages(browser, base, state, workspace, out):
     missing = []
     pages = pages_for_workspace(workspace)
-    for required in ("04-pickup-list", "06-delivery-detail", "07-record-outcome"):
+    if not workspace["toCollect"]:
+        missing.append("03-collect-with-assigned-package")
+    for required in ("06-delivery-detail", "07-record-outcome"):
         if not any(name == required for name, _, _ in pages):
             missing.append(required)
     report = {"missingPages": missing, "sizes": {}}
@@ -71,6 +69,10 @@ def scan_pages(browser, base, state, workspace, out):
                 issues["unexpectedAddress"] = page.url
             if sideways > 0:
                 issues["sidewaysScroll"] = sideways
+            if name == "03-collect" and workspace["toCollect"]:
+                field = page.get_by_label("Package ID or QR", exact=True)
+                if not field.is_visible():
+                    issues["missingCollectionField"] = True
             if width == 1440 and name == "05-my-deliveries":
                 table = page.get_by_role("region", name="My deliveries", exact=True)
                 if table.count():

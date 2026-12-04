@@ -3,7 +3,13 @@ import { apiPath, apiTime, reasonWords, workAction, type DecidedRow, type WorkPa
 import { filterDateTime, formatDate } from "../lib/format";
 import { orderJourney } from "../lib/journey";
 import type { InstructionStatus, InstructionType, Order, OrderStatus, RefundStatus, ShortageCase } from "./types";
-import type { OrderFilters } from "./queries";
+
+interface OrderFilters {
+  keyword: string;
+  status: string;
+  from: string;
+  to: string;
+}
 
 type OrderBasics = Pick<Order, "orderID" | "orderReference" | "orderStatus" | "createdTime" | "paymentDeadline" | "totalAmount">;
 interface WireOrderBasics {

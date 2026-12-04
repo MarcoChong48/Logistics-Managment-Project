@@ -1,4 +1,4 @@
-"""Run TC-W01 to TC-W08 against the isolated Warehouse preview at port 18094."""
+"""Run TC-W01 to TC-W08 against the local Changes Preview with disposable fixtures."""
 
 import argparse
 import json
@@ -12,16 +12,17 @@ from uuid import UUID
 
 from playwright.sync_api import expect, sync_playwright
 
-from flows_warehouse import counter, dialog
+from flows_warehouse import dialog
 
 
-ORIGIN = "http://127.0.0.1:18094"
+ORIGIN = os.environ.get("LMS_PREVIEW_URL", "http://127.0.0.1:18097").rstrip("/")
 WAREHOUSE = ORIGIN + "/warehouse/redesign/index.html#"
 SESSION = "/api/shared/session"
 LOGIN = "/shared/shared-login.html"
 ORDER_API = "/api/warehouse/orders/"
 ADMIN_TOOLS = "/api/admin/temporary-test/"
-COOKIE = "LMS_WAREHOUSE_PREVIEW_SESSION"
+COOKIE = "LMS_CHANGES_PREVIEW_SESSION"
+ROOT = Path(__file__).resolve().parents[2]
 ACCOUNTS = {
     "admin_local": "ADMIN",
     "demo_picker": "WAREHOUSE_WORKER",
@@ -67,19 +68,19 @@ def replace_password(client, username, temporary, password):
 
 def provision(playwright, saved_passwords):
     """Use the same Admin Users and shared first-login APIs as the preview pages."""
+    settings = dict(line.split("=", 1) for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines()
+                    if "=" in line and not line.startswith("#"))
     if saved_passwords.exists():
         passwords = json.loads(saved_passwords.read_text(encoding="utf-8"))
     else:
         passwords = {name: "WhPreview7!" + secrets.token_hex(12) for name in ACCOUNTS}
         saved_passwords.write_text(json.dumps(passwords), encoding="utf-8")
     admin = playwright.request.new_context()
-    username = "admin_local"
-    bootstrap = os.environ.get("LMS_WAREHOUSE_PREVIEW_BOOTSTRAP_PASSWORD")
-    if bootstrap and not api_login(admin, username, passwords[username], check=False).ok:
-        replace_password(admin, username, bootstrap, passwords[username])
-        api_login(admin, username, passwords[username])
-    elif not bootstrap:
-        api_login(admin, username, passwords[username])
+    username = settings["LMS_BOOTSTRAP_ADMIN_USERNAME"]
+    password = settings["LMS_CHANGES_PREVIEW_ADMIN_PASSWORD"]
+    if not api_login(admin, username, password, check=False).ok:
+        replace_password(admin, username, settings["LMS_BOOTSTRAP_ADMIN_TEMPORARY_PASSWORD"], password)
+        api_login(admin, username, password)
     assert any(cookie["name"] == COOKIE for cookie in admin.storage_state()["cookies"])
     assert get(admin, SESSION)["sharedViewSessionTestModeIsEnabled"]
     for username, role in ACCOUNTS.items():
@@ -154,15 +155,14 @@ def scan(page, code, feedback=None):
 
 
 def db_row(query):
-    root = Path(__file__).resolve().parents[2]
     stack = [
-        "docker", "compose", "-p", "lms-warehouse-redesign-preview", "-f", "compose.yaml",
-        "-f", "compose.delivery-integration.yaml", "-f", "compose.warehouse-preview.yaml",
+        "docker", "compose", "-p", os.environ.get("LMS_CHANGES_TEST_PROJECT", "lms-changes-preview"),
+        "-f", "compose.yaml", "-f", "compose.delivery-integration.yaml", "-f", "compose.changes-preview.yaml",
     ]
     result = subprocess.run(
         [*stack, "exec", "-T", "db", "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
-         "-U", "lms", "-d", "lms_warehouse_preview", "-c", query],
-        check=True, capture_output=True, text=True, cwd=root,
+         "-U", "lms", "-d", "lms_changes_preview", "-c", query],
+        check=True, capture_output=True, text=True, cwd=ROOT,
     )
     return result.stdout.strip()
 
@@ -184,9 +184,15 @@ def check_landing(page, passwords, reference):
     page.wait_for_url(WAREHOUSE + "/warehouse/overview")
     expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
     summary = get(page.request, "/api/warehouse/summary")
-    assert f"{summary['myTaskCount']} in progress" in counter(page, "/warehouse/tasks")
-    assert f"{summary['availableOrderCount']} ready" in counter(page, "/warehouse/available")
-    assert not counter(page, "/warehouse/pickup-lists") and not counter(page, "/warehouse/returns")
+    work = get(page.request, "/api/warehouse/work")
+    for route, name, count, words in (
+        ("tasks", "My orders", summary["myTaskCount"], "in progress"),
+        ("available", "Available orders", summary["availableOrderCount"], "ready for picking"),
+        ("ready-for-pickup", "Ready for pickup", work["readyForPickup"], "waiting"),
+        ("returns", "Returns", work["returnsToCheck"], "to check"),
+    ):
+        link = page.locator(f"nav[aria-label='Warehouse pages'] a[href='#/warehouse/{route}']").first
+        expect(link).to_have_accessible_name(f"{name}, {count} {words}" if count else name)
     activity = get(page.request, "/api/warehouse/activity")
     packed_today = sum(row["kind"] == "PACKED" for row in activity["activityRowList"])
     expect(page.get_by_text(re.compile(rf"\b{packed_today} packed today, \d+ still open\b")).first).to_be_visible()
@@ -281,32 +287,26 @@ def check_pack_and_handoff(playwright, browser, page, reference, passwords, admi
     modal = dialog(page)
     expect(modal).to_be_visible()
     modal.get_by_role("button", name="Confirm packing", exact=True).click()
-    expect(page.locator("main")).to_contain_text("The contents are locked")
-    package = get(page.request, ORDER_API + reference + "/package")["packageQrCode"]
-    assert package == f"{reference}-PACKAGE"
-    page.get_by_role("button", name="Show package QR").click()
-    expect(modal).to_contain_text(package)
-    modal.get_by_role("button", name="Close", exact=True).click()
-    page.get_by_role("button", name="Create pickup list").click()
-    page.get_by_role("button", name="Show list QR").click()
-    current = get(page.request, ORDER_API + reference + "/pickup-list")
-    list_id = int(current["pickupListId"])
-    qr = current["listQrCode"]
-    assert qr.startswith("PL-")
-    UUID(qr[3:])
-    expect(modal).to_contain_text(qr)
-    modal.get_by_role("button", name="Close", exact=True).click()
-    expect(page.locator("main a[href*='/warehouse/pickup-lists/']")).to_have_count(0)
-    assignment = db_row(f"""SELECT user_id || '|' || username FROM pickup_list
-        JOIN app_user ON user_id = assigned_to_delivery_user_id WHERE pickup_list_id = {list_id}""")
+    label = page.locator("section[aria-labelledby=packageTitle]")
+    expect(label).to_be_visible()
+    current = task(page, reference)["packing"]
+    package_id = int(current["packageID"])
+    package = current["packageCode"]
+    assert get(page.request, ORDER_API + reference + "/package")["packageQrCode"] == package
+    expect(label).to_contain_text(str(package_id))
+    expect(label).to_contain_text(package)
+    expect(label.get_by_role("button", name="Print label")).to_be_visible()
+    assignment = db_row(f"""SELECT user_id || '|' || username FROM delivery_package
+        JOIN app_user ON user_id = assigned_delivery_user_id WHERE package_id = {package_id}""")
     worker_id, worker = assignment.split("|")
+    expect(label).to_contain_text(f"{worker} collects the package.")
     driver_passwords = passwords
     if worker not in passwords:
         # Reused preview volumes can still have generated Delivery Worker fixtures.
         assert worker == f"test_delivery_{worker_id}" and worker_id.isdecimal()
         reset = post(admin, f"/api/admin/users/{worker_id}/reset-password", {
             "adminResetPasswordIdentityIsConfirmed": True,
-            "adminResetPasswordIdentityCheckMethod": "Generated test worker in the isolated Warehouse preview",
+            "adminResetPasswordIdentityCheckMethod": "Generated test worker in the isolated Changes Preview",
         })
         password = "WhPreview7!" + secrets.token_hex(12)
         client = playwright.request.new_context()
@@ -316,17 +316,16 @@ def check_pack_and_handoff(playwright, browser, page, reference, passwords, admi
     with browser.new_context() as context:
         driver = context.new_page()
         browser_login(driver, worker, driver_passwords)
-        driver.goto(ORIGIN + "/delivery/redesign/index.html#/delivery/pickup")
-        field = driver.get_by_label("List code", exact=True)
-        field.fill(qr)
-        with driver.expect_response(lambda response: response.url.endswith("/pickup-lists/claim")) as claim:
+        driver.goto(ORIGIN + "/delivery/redesign/index.html#/delivery/collect")
+        expect(driver.get_by_role("link", name=re.compile(rf" in package {package_id}$"))).to_be_visible()
+        field = driver.get_by_label("Package ID or QR", exact=True)
+        field.fill(str(package_id))
+        with driver.expect_response(lambda response: response.url.endswith("/api/delivery/packages/collect")) as collection:
             field.press("Enter")
-        assert claim.value.ok
-        driver.get_by_role("link", name=f"Collect packages on pickup list {list_id}", exact=True).click()
-        driver.wait_for_url(f"**/delivery/redesign/index.html#/delivery/pickup/{list_id}")
-    assert db_row(f"""SELECT username FROM pickup_list
-        JOIN app_user ON user_id = claimed_by_delivery_user_id WHERE pickup_list_id = {list_id}""") == worker
-    return {"package": package, "list": list_id, "driver": worker}
+        assert collection.value.ok and int(collection.value.json()["packageId"]) == package_id
+    assert db_row(f"""SELECT username FROM delivery_package JOIN app_user ON user_id = current_handler_user_id
+        WHERE package_id = {package_id} AND custody_status = 'DELIVERY'""") == worker
+    return {"package": package, "packageId": package_id, "driver": worker}
 
 
 def check_shortage(page, cases):
@@ -334,10 +333,8 @@ def check_shortage(page, cases):
     expect(page.locator("main")).to_contain_text("is being picked by another worker")
     expect(page.locator(f"main a[href='#/warehouse/history/{cases['refused']}']")).to_be_visible()
     visit(page, task_url(cases["shortage"]))
-    expect(page.locator("main")).to_contain_text("A shortage case of this order waits for an Admin decision.")
-    expect(page.get_by_role("button", name="Confirm packing")).to_be_disabled()
-    expect(page.get_by_role("button", name="Report shortage")).to_be_disabled()
-    expect(page.get_by_role("button", name="Resolve after restock")).to_have_count(0)
+    expect(page.locator("main")).to_contain_text("A shortage case of this order waits for an Admin.")
+    expect(page.get_by_role("button", name="Confirm packing")).to_have_attribute("aria-disabled", "true")
     assert not task(page, cases["shortage"])["canConfirmPacking"]
 
 
@@ -367,8 +364,8 @@ def check_notifications_and_history(page, admin, cases):
     expect(notifications).to_have_accessible_name("Notifications")
     visit(page, "/warehouse/history")
     page.locator("#historyQuery").fill(cases["packed"])
-    page.locator("#historyStatus").select_option("READY_FOR_PICKUP")
-    page.wait_for_url(re.compile(r"q=.*status=READY_FOR_PICKUP"))
+    page.locator("#historyStatus").select_option("SHIPPED")
+    page.wait_for_url(re.compile(r"q=.*status=SHIPPED"))
     page.get_by_role("link", name=f"Open order {cases['packed']}").click()
     expect(page.get_by_role("heading", name="Where the order is", exact=True)).to_be_visible()
     expect(page.get_by_role("heading", name="Items", exact=True)).to_be_visible()
@@ -377,6 +374,8 @@ def check_notifications_and_history(page, admin, cases):
     expect(dialog(page)).to_contain_text(cases["packed"])
     dialog(page).get_by_role("button", name="Close", exact=True).click()
     expect(page.locator("main")).not_to_contain_text("Recipient")
+    page.get_by_role("link", name="View packing and pickup").click()
+    expect(page.get_by_text(f"Collected by {cases['driver']}", exact=False).first).to_be_visible()
 
 
 def check_scanner_layout(browser, passwords, admin):
@@ -430,7 +429,7 @@ def main():
     with sync_playwright() as playwright:
         health = playwright.request.new_context()
         assert get(health, "/api/shared/health")["sharedCheckSystemHealthTestModeIsEnabled"]
-        assert db_row("SELECT current_database()") == "lms_warehouse_preview"
+        assert db_row("SELECT current_database()") == "lms_changes_preview"
         health.dispose()
         admin, passwords = provision(playwright, options.output / ".fixture-passwords.json")
         cases = fixtures(admin)

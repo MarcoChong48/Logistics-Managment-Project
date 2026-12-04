@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { browser, startBrowser, until } from "./client-browser-harness.mjs";
 
-import { base, createWarehouseFixture, listQrCode, message, prefix, reference, sku, token } from "./warehouse-browser-fixture.mjs";
+import { base, createWarehouseFixture, deliveryWorker, message, packageCode, packageID, prefix, reference, sku, taskPath, token } from "./warehouse-browser-fixture.mjs";
 
 const home = "/warehouse/warehouse-available-orders.html";
 const taskPage = "/warehouse/warehouse-picking-task.html?order=" + reference;
@@ -103,7 +103,7 @@ test("notification rendering keeps message text inert and both read actions send
     [["/notifications/18/read", token], ["/notifications/read-all", token]]);
 });
 
-test("scan retry survives reload, a reversal needs a reason and packing is separate from list creation", { skip: !browser }, async () => {
+test("scan retry survives reload, reversal needs a reason and packing assigns the package", { skip: !browser }, async () => {
   fixtureState({ dropScanResponse: true });
   await view(taskPage);
   assert.equal(await evaluate('document.getElementById("pack-task").disabled'), true);
@@ -137,23 +137,20 @@ test("scan retry survives reload, a reversal needs a reason and packing is separ
   await wait('!document.getElementById("pack-task").disabled', "packing to be enabled");
   await press("pack-task");
   await press("confirm-pack");
-  await wait('!document.getElementById("create-pickup-list").disabled && !document.getElementById("create-pickup-list").hidden', "the separate Pickup List action");
-  assert.equal(writes.some(entry => entry.endpoint === base + "/pickup-list"), false);
-  await includes("package-code", reference + "-PACKAGE");
-  await press("create-pickup-list");
-  await includes("pickup-list-status", listQrCode);
-  assert.equal(await evaluate('document.getElementById("pickup-list-qr").getAttribute("href")'),
-    prefix + base + "/pickup-list/51/qr-code");
+  await includes("package-code", packageCode);
+  await includes("package-id", packageID);
+  await includes("package-assignment", `${deliveryWorker} collects the package.`);
+  assert.equal(writes.at(-1).endpoint, taskPath + "/confirm-packing");
   assert.equal(writes.every(entry => entry.csrf === token), true);
 });
 
-test("packing and package labels work without Delivery, including responsive navigation", { skip: !browser }, async () => {
-  fixtureState({ packed: true, picked: 2, deliveryEnabled: false });
+test("a package label works while awaiting assignment, including responsive navigation", { skip: !browser }, async () => {
+  fixtureState({ packed: true, picked: 2, assignedDeliveryWorker: null });
   await harness.command("Emulation.setDeviceMetricsOverride", { width: 390, height: 820, deviceScaleFactor: 1, mobile: true });
   try {
     await view(taskPage);
-    await includes("pickup-list-status", "unavailable");
-    assert.equal(await evaluate('document.getElementById("create-pickup-list").hidden'), true);
+    await includes("package-assignment", "Waiting for a Delivery Worker.");
+    await includes("package-id", packageID);
     assert.equal(await evaluate('document.getElementById("package-qr").getAttribute("href")'), prefix + base + "/package/qr-code");
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true);
     await press("warehouse-open-menu");

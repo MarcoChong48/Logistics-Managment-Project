@@ -1,8 +1,8 @@
-"""Exercise Delivery through Spring on the isolated lms-delivery-redesign-preview stack.
+"""Exercise Delivery through Spring on the local Changes Preview.
 
-Use freshly provisioned disposable fixtures: an open list of at least two packages
-for the driver, an open list for the second driver, and two more startable packages
-for the first driver. Supply preview credentials through LMS_DELIVERY_PREVIEW_*.
+Use disposable fixtures: at least two packages awaiting collection and two
+startable packages for the first driver, and at least one awaiting collection for
+the second driver. Supply preview credentials through LMS_DELIVERY_PREVIEW_*.
 This test changes only preview fixture state and can capture both page sizes in the
 same run. Use --visual-only to capture existing state without changing deliveries.
 """
@@ -23,11 +23,13 @@ from roles import LIVE_LOGIN, ROLES
 
 
 PREFIX = "LMS_DELIVERY_PREVIEW_"
-DEFAULT_URL = "http://127.0.0.1:18095/delivery/redesign/index.html"
+DEFAULT_URL = os.environ.get("LMS_PREVIEW_URL", "http://127.0.0.1:18097").rstrip("/") + "/delivery/redesign/index.html"
 WORKSPACE = "/api/delivery/workspace"
 SESSION = "/api/shared/session"
 OVERVIEW = ROLES["delivery-live"]["start"]
 NOTE = "Preview gate closed, call 5550 0000 1234"
+PACKAGE_SCAN = "Package ID or QR"
+COLLECT = "/api/delivery/packages/collect"
 
 
 def accept_json(page, base, path):
@@ -57,8 +59,8 @@ def log_in(page, base, role, address=LIVE_LOGIN):
     assert session["sharedViewSessionIsLoggedIn"] and session["username"] == username
     assert not session["mustChangePassword"], f"Complete first-login password change for {username}"
     assert session["sharedViewSessionTestModeIsEnabled"], "Only run this against the isolated test preview"
-    assert any(cookie["name"] == "LMS_DELIVERY_PREVIEW_SESSION" for cookie in page.context.cookies()), (
-        "The session cookie does not identify the Delivery preview"
+    assert any(cookie["name"] == "LMS_CHANGES_PREVIEW_SESSION" for cookie in page.context.cookies()), (
+        "The session cookie does not identify the Changes Preview"
     )
     return session
 
@@ -76,10 +78,6 @@ def task(workspace, reference):
     return next((item for item in workspace["tasks"] if item["orderReference"] == reference), None)
 
 
-def pickup_list(workspace, list_id):
-    return next(item for item in workspace["pickupLists"] if item["id"] == list_id)
-
-
 def route_for(reference):
     return f"/delivery/deliveries/{quote(reference)}"
 
@@ -89,49 +87,37 @@ def scan_code(page, label, code, answer=None):
     field.fill(code)
     field.press("Enter")
     if answer:
-        expect(page.locator("main [aria-live=polite][aria-atomic=true]").first).to_contain_text(answer)
+        expect(page.locator("main")).to_contain_text(answer)
 
 
-def select_open_list(workspace, minimum, override=None):
-    choices = [item for item in workspace["pickupLists"] if item["status"] == "OPEN"
-               and len(item["packages"]) >= minimum and (override is None or item["id"] == override)]
-    assert choices, f"Need an open pickup list with at least {minimum} package(s)"
-    return max(choices, key=lambda item: len(item["packages"]))
+def select_package(workspace, override=None):
+    choices = [item for item in workspace["toCollect"] if override is None or item["id"] == override]
+    assert choices, "Need an assigned package awaiting collection"
+    return choices[0]
 
 
 def verify_forwarding(page, base):
-    for old, new in (("overview", "overview"), ("pickup", "pickup"), ("deliveries", "deliveries"),
+    for old, new in (("overview", "overview"), ("pickup", "collect"), ("deliveries", "deliveries"),
                      ("returns", "returns"), ("history", "history"), ("notifications", "notifications"),
                      ("integrations", "integrations")):
         page.goto(urljoin(base, f"/delivery/index.html#{old}"))
         page.wait_for_url(f"**/delivery/redesign/index.html#/delivery/{new}")
 
 
-def claim_pickup(page, base, own, foreign):
-    go(page, base, "/delivery/pickup", "Pickup")
-    scan_code(page, "List code", "not-a-code", "not a pickup list")
-    scan_code(page, "List code", foreign["qrCode"], "not assigned to you")
-    scan_code(page, "List code", own["qrCode"], f"Pickup list {own['id']} is yours")
-    scan_code(page, "List code", own["qrCode"], "already yours")
-    claimed = pickup_list(accept_json(page, base, WORKSPACE), own["id"])
-    assert claimed["status"] == "CLAIMED"
-    assert all(item["status"] == "READY_FOR_PICKUP" for item in claimed["packages"])
-
+def verify_collection_refusals(page, base, foreign):
+    go(page, base, "/delivery/collect", "Collect")
+    scan_code(page, PACKAGE_SCAN, "not-a-code", "No package has this code.")
+    scan_code(page, PACKAGE_SCAN, foreign["qrCode"], "This package is assigned to another Delivery Worker.")
+    expect(page.locator("main")).not_to_contain_text(foreign["orderReference"])
     page.get_by_role("button", name="Scan with camera").first.click()
-    expect(dialog(page)).to_contain_text("Scan the list QR")
+    expect(dialog(page)).to_contain_text("Scan the package labels")
     expect(dialog(page)).to_contain_text("cannot be used here")
     dialog(page).get_by_role("button", name="Type the code instead").click()
-    expect(page.get_by_label("List code", exact=True)).to_be_focused()
+    expect(page.get_by_label(PACKAGE_SCAN, exact=True)).to_be_focused()
 
 
-def collect_and_close(page, second_page, base, own, foreign):
-    packages = own["packages"]
-    collected = next((item for item in packages if re.fullmatch(r"ORD-[0-9a-f-]+-PACKAGE", item["qrCode"])
-                      and item["qrCode"] != item["qrCode"].upper()), packages[0])
-    leftover = next(item for item in packages if item["id"] != collected["id"])
-    go(page, base, f"/delivery/pickup/{own['id']}")
-    scan_code(page, "Package code", foreign["packages"][0]["qrCode"], "is not on pickup list")
-    endpoint = f"**/api/delivery/pickup-lists/{own['id']}/collect"
+def collect_with_retry(page, base, parcel):
+    endpoint = f"**{COLLECT}"
     saved = {}
 
     def discard_committed_answer(intercept):
@@ -142,55 +128,27 @@ def collect_and_close(page, second_page, base, own, foreign):
         intercept.abort()
 
     page.route(endpoint, discard_committed_answer, times=1)
-    scan_code(page, "Package code", collected["qrCode"])
+    scan_code(page, PACKAGE_SCAN, parcel["id"])
     expect(page.get_by_role("button", name="Retry the same scan")).to_be_visible()
-    expect(page.get_by_role("button", name="Close list")).to_have_attribute("aria-disabled", "true")
+    expect(page.get_by_label(PACKAGE_SCAN, exact=True)).to_be_disabled()
     assert saved["status"] == 200, f"Collection must commit before dropping the response: {saved['status']}"
-    assert saved["request"]["packageQrCode"] == collected["qrCode"], "Collection changed the persisted QR code"
-    with page.expect_request(lambda request: request.method == "POST" and request.url.endswith("/collect")) as retry:
+    assert saved["request"]["code"] == parcel["id"]
+    with page.expect_request(lambda request: request.method == "POST" and request.url.endswith(COLLECT)) as retry:
         page.get_by_role("button", name="Retry the same scan").click()
     assert retry.value.post_data_json == saved["request"], "Retry changed the command UUID or body"
-    expect(page.locator("main [aria-live=polite][aria-atomic=true]").first).to_contain_text("1 of")
-    selected = task(accept_json(page, base, WORKSPACE), collected["orderReference"])
+    expect(page.locator("main")).to_contain_text(f"Package {parcel['id']} is collected.")
+    ws = accept_json(page, base, WORKSPACE)
+    selected = task(ws, parcel["orderReference"])
     assert selected and selected["status"] == "SHIPPED"
-
-    page.get_by_role("button", name=f"Report problem with package {leftover['qrCode']}").click()
-    dialog(page).get_by_label("Reason").select_option(value="VEHICLE_FULL")
-    dialog(page).get_by_role("button", name="Report problem").click()
-    expect(dialog(page)).to_have_count(0)
-    workspaces = [accept_json(worker, base, WORKSPACE) for worker in (page, second_page)]
-    before_close = {
-        ws["user"]["username"]: len({item["id"] for item in ws["pickupLists"] if item["status"] != "CLOSED"})
-        for ws in workspaces
-    }
-    page.get_by_role("button", name="Close list").click()
-    expect(dialog(page)).to_contain_text("close", ignore_case=True)
-    with page.expect_response(lambda answer: answer.request.method == "POST" and answer.url.endswith("/close")) as close:
-        dialog(page).get_by_role("button", name="Close list").click()
-    assert close.value.ok, f"Closing list returned {close.value.status}"
-    replacement = close.value.json()["replacementListId"]
-    assert replacement, "Closing the list left a package without a replacement list"
-    replacement = str(replacement)
-    after = [accept_json(worker, base, WORKSPACE) for worker in (page, second_page)]
-    replacements = [(ws["user"], item) for ws in after for item in ws["pickupLists"] if item["id"] == replacement]
-    assert len(replacements) == 1, "Expected exactly one preview worker to see the replacement list"
-    assigned, new_list = replacements[0]
-    assert new_list["status"] == "OPEN" and {item["id"] for item in new_list["packages"]} == {leftover["id"]}
-    owner = workspaces[0]["user"]["username"]
-    expected = min((ws["user"] for ws in workspaces),
-                   key=lambda user: (before_close[user["username"]] - (user["username"] == owner), int(user["id"])))
-    assert assigned == expected, "Replacement went to a worker outside the backend's post-close workload ranking"
-    previous = pickup_list(after[0], own["id"])
-    assert previous["status"] == "CLOSED"
-    assert next(item for item in previous["packages"] if item["id"] == leftover["id"])["collectionOutcome"] == "RELEASED"
-    return selected, {"replacementList": replacement, "leftoverOrder": leftover["orderReference"],
-                      "workerListCountsBeforeClose": before_close, "replacementWorker": assigned["username"]}
+    assert all(item["id"] != parcel["id"] for item in ws["toCollect"])
+    scan_code(page, PACKAGE_SCAN, parcel["qrCode"], "You already collected this package.")
+    return selected
 
 
 def start(page, base, item):
     reference = item["orderReference"]
     go(page, base, "/delivery/deliveries", "My deliveries")
-    page.get_by_role("button", name=f"Start delivery of order {reference}").click()
+    page.get_by_role("button", name=f"Start delivery of package {item['id']}", exact=True).click()
     dialog(page).get_by_role("button", name="Start delivery", exact=True).click()
     expect(dialog(page)).to_have_count(0)
     started = task(accept_json(page, base, WORKSPACE), reference)
@@ -229,7 +187,7 @@ def deliver(page, base, started):
         dialog(page).get_by_role("button", name="Confirm delivered").click()
     assert outcome.value.post_data_json["proofIds"] == [signature["id"]]
     page.wait_for_url(f"**#{OVERVIEW}?done={reference}")
-    expect(page.get_by_text(f"Order {reference} is delivered.")).to_be_visible()
+    expect(page.get_by_text(f"Package {started['id']} is delivered.", exact=False)).to_be_visible()
     ws = accept_json(page, base, WORKSPACE)
     assert task(ws, reference) is None, "The delivered package is still in the active workspace"
     finished = next(item for item in ws["attempts"] if item["id"] == attempt["id"])
@@ -261,14 +219,14 @@ def fail_and_return(page, base, item):
     failure = next(entry for entry in ws["attempts"] if entry["id"] == started["activeAttemptId"])
     assert failure["outcome"] == "FAILED" and failure["reason"] == "OTHER" and failure["note"] == NOTE
 
-    page.get_by_role("button", name="Report return", exact=True).first.click()
+    page.get_by_role("button", name="Hand back to the warehouse", exact=True).first.click()
     expect(dialog(page).locator("textarea")).to_have_value(re.compile("after the failed delivery"))
-    dialog(page).get_by_role("button", name="Report return").click()
+    dialog(page).get_by_role("button", name="Hand back to the warehouse").click()
     expect(dialog(page)).to_have_count(0)
     go(page, base, "/delivery/returns", "Returns")
-    expect(page.locator("main")).to_contain_text("On the way back")
-    expect(page.locator("nav[aria-label='Delivery pages'] a[href='#/delivery/returns']").first).to_have_attribute(
-        "aria-label", re.compile(r"Returns, [1-9]\d* to bring back"))
+    returns = page.get_by_role("list", name="Packages that go back to the warehouse")
+    row = returns.get_by_role("listitem").filter(has_text=reference)
+    expect(row).to_contain_text("Awaiting Warehouse")
     ws = accept_json(page, base, WORKSPACE)
     assert any(entry["orderReference"] == reference and entry["status"] == "AWAITING_WAREHOUSE"
                for entry in ws["returns"])
@@ -286,14 +244,16 @@ def reassign(page, admin, base, item, replacement_worker):
     assert response.ok, f"Admin reassignment returned {response.status}"
     reloaded = task(accept_json(page, base, WORKSPACE), item["orderReference"])
     assert reloaded and all(reloaded[field] is None for field in ("recipientName", "phone", "address"))
-    assert not any(reloaded[flag] for flag in ("canStart", "canDeliver", "canFail", "canReturn"))
+    assert not any(reloaded[flag] for flag in ("canStart", "canDeliver", "canFail"))
+    assert reloaded["canReturn"], "The worker who still holds the package must be able to hand it back"
     go(page, base, "/delivery/deliveries", "My deliveries")
     expect(page.get_by_text("An Admin moved this delivery to another worker.").first).to_be_visible()
     go(page, base, route_for(item["orderReference"]))
     expect(page.get_by_text("Reassigned", exact=True)).to_be_visible()
-    expect(page.get_by_text("An Admin moved this delivery to another worker.", exact=False).first).to_be_visible()
+    expect(page.get_by_text("An Admin moved this delivery to another worker, who collects the package at the warehouse.")).to_be_visible()
+    expect(page.get_by_role("button", name="Hand back to the warehouse", exact=True)).to_be_visible()
     expect(page.locator('main a[href^="tel:"]')).to_have_count(0)
-    for name in ("Start delivery", "Record outcome", "Report return"):
+    for name in ("Start delivery", "Record outcome"):
         expect(page.get_by_role("button", name=name, exact=True)).to_have_count(0)
 
 
@@ -323,7 +283,7 @@ def verify_client(browser, base, delivered, failed):
     context = browser.new_context()
     page = context.new_page()
     log_in(page, base, "CLIENT")
-    for item, status in ((delivered, "DELIVERED"), (failed, "DELIVERY_FAILED")):
+    for item, status in ((delivered, "DELIVERED"), (failed, "AWAITING_WAREHOUSE")):
         reference = item["orderReference"]
         saved = accept_json(page, base, f"/api/client/orders/{quote(reference)}")
         assert saved["orderStatus"] == status
@@ -354,43 +314,37 @@ def qr_camera_file(path, codes):
                 for line_repeat in range(scale):
                     offset = (start_y + row * scale + line_repeat) * width + start_x
                     luma[offset:offset + edge] = line
-            for frame, repetitions in ((blank, fps), (luma, 2 * fps)):
+            # Leave time for camera startup and several decoder passes on each label.
+            for frame, repetitions in ((blank, 2 * fps), (luma, 4 * fps)):
                 packet = b"FRAME\n" + bytes(frame) + neutral
                 for _ in range(repetitions):
                     video.write(packet)
 
 
-def camera_collect(playwright, base, state, secondary):
+def camera_collect(playwright, base, state, parcels):
     with TemporaryDirectory(prefix="lms-delivery-fake-camera-") as directory:
-        root = Path(directory)
-        claim_feed = root / "claim.y4m"
-        collect_feed = root / "collect.y4m"
-        qr_camera_file(claim_feed, [secondary["qrCode"]])
-        qr_camera_file(collect_feed, [item["qrCode"] for item in secondary["packages"]])
-        for path in (claim_feed, collect_feed):
-            browser = playwright.chromium.launch(args=["--use-fake-ui-for-media-stream",
-                "--use-fake-device-for-media-stream", f"--use-file-for-fake-video-capture={path}"])
+        feed = Path(directory) / "collect.y4m"
+        qr_camera_file(feed, [parcel["qrCode"] for parcel in parcels])
+        browser = playwright.chromium.launch(args=["--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream", f"--use-file-for-fake-video-capture={feed}"])
+        try:
             context = browser.new_context(storage_state=state, viewport={"width": 390, "height": 844},
                                           is_mobile=True, has_touch=True, permissions=["camera"])
-            # Exercise the application's bundled decoder even when Chromium adds a native decoder.
+            # Exercise the bundled decoder even when Chromium provides a native one.
             context.add_init_script("Object.defineProperty(window, 'BarcodeDetector', { value: undefined })")
             page = context.new_page()
-            if path == claim_feed:
-                go(page, base, "/delivery/pickup?claim=1", "Pickup")
-                expect(page.locator("main [aria-live=polite][aria-atomic=true]").first).to_contain_text(
-                    f"Pickup list {secondary['id']} is yours", timeout=15000
-                )
-            else:
-                go(page, base, f"/delivery/pickup/{secondary['id']}")
-                page.get_by_role("button", name="Scan with camera").first.click()
-                expect(dialog(page).get_by_label("Camera picture")).to_be_visible()
-                for count in range(1, len(secondary["packages"]) + 1):
-                    expect(dialog(page)).to_contain_text(
-                        f"{count} of {len(secondary['packages'])} collected", timeout=15000
-                    )
-                dialog(page).get_by_role("button", name="Done scanning").click()
-                claimed = pickup_list(accept_json(page, base, WORKSPACE), secondary["id"])
-                assert all(item["collectionOutcome"] == "COLLECTED" for item in claimed["packages"])
+            go(page, base, "/delivery/collect", "Collect")
+            page.get_by_role("button", name="Scan with camera").click()
+            scanner = dialog(page)
+            expect(scanner.get_by_label("Camera picture")).to_be_visible()
+            remaining = scanner.get_by_role("list", name="Package IDs")
+            expect(remaining).to_be_visible()
+            for parcel in parcels:
+                expect(remaining.get_by_text(parcel["id"], exact=True)).to_have_count(0, timeout=30000)
+            scanner.get_by_role("button", name="Done scanning").click()
+            ws = accept_json(page, base, WORKSPACE)
+            assert all(task(ws, parcel["orderReference"])["status"] == "SHIPPED" for parcel in parcels)
+        finally:
             browser.close()
 
 
@@ -416,14 +370,15 @@ def browser_flow(playwright, browser, base, out, report, visual_only, visual_rol
     admin.wait_for_url(re.compile(r"/shared/shared-welcome\.html\?sharedShowWelcomeNotice=ACCESS_DENIED(?:#.*)?$"))
     expect(admin.get_by_text("You are not allowed to open that page.")).to_be_visible()
     verify_forwarding(page, base)
-    own = select_open_list(ws, 2, os.environ.get(f"{PREFIX}LIST_ID"))
-    foreign = select_open_list(other_ws, 1, os.environ.get(f"{PREFIX}FOREIGN_LIST_ID"))
+    assert len(ws["toCollect"]) >= 2, "Need two packages assigned to the first driver"
+    own = select_package(ws, os.environ.get(f"{PREFIX}PACKAGE_ID"))
+    foreign = select_package(other_ws, os.environ.get(f"{PREFIX}FOREIGN_PACKAGE_ID"))
     report["TC-D01"] = {"overviewAfterLogin": True, "signedInLegacyHashes": True, "foreignRoleDenied": True}
-    claim_pickup(page, base, own, foreign)
-    report["TC-D02"] = {"pickupList": own["id"], "foreignList": foreign["id"], "cameraFallback": True}
-    collected, replacement = collect_and_close(page, other, base, own, foreign)
+    verify_collection_refusals(page, base, foreign)
+    report["TC-D02"] = {"package": own["id"], "foreignPackage": foreign["id"], "cameraFallback": True}
+    collected = collect_with_retry(page, base, own)
     reference = collected["orderReference"]
-    report["TC-D03"] = {"collected": reference, "committedResponseDropped": True, **replacement}
+    report["TC-D03"] = {"collected": reference, "committedResponseDropped": True, "duplicateQrRefused": True}
 
     started = start(page, base, collected)
     page.goto(urljoin(base, f"/delivery/index.html#delivery-detail/{started['id']}"))
@@ -450,10 +405,10 @@ def browser_flow(playwright, browser, base, out, report, visual_only, visual_rol
     history_and_notices(page, base, reference, failed["orderReference"])
     report["TC-D07"] = {"filters": True, "endedProofHidden": True, "reasonAndReviews": True, "decisions": True}
     if with_camera:
-        assert len(foreign["packages"]) >= 3, "The secondary camera test needs at least three packages"
-        camera_collect(playwright, base, other.context.storage_state(), foreign)
-        report["TC-D02"]["fakeCameraClaim"] = True
-        report["TC-D04"]["continuousFakeCameraList"] = foreign["id"]
+        parcels = other_ws["toCollect"][:2]
+        assert len(parcels) == 2, "The continuous camera test needs two packages assigned to the second driver"
+        camera_collect(playwright, base, other.context.storage_state(), parcels)
+        report["TC-D02"]["fakeCameraPackages"] = [parcel["id"] for parcel in parcels]
 
 
 def main():
@@ -461,7 +416,7 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("test-output/delivery-live"))
     parser.add_argument("--visual-only", action="store_true")
     parser.add_argument("--visual-role", default="DRIVER", choices=("DRIVER", "OTHER_DRIVER"),
-                        help="Preview worker whose current lists and active delivery will be captured in visual-only mode")
+                        help="Preview worker whose assigned packages and active delivery will be captured in visual-only mode")
     parser.add_argument("--with-camera", action="store_true",
                         help="Decode preview QR labels from Chromium's fake media camera (requires Python qrcode)")
     args = parser.parse_args()

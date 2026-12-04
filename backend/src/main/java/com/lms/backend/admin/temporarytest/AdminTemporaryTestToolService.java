@@ -74,7 +74,9 @@ import com.lms.backend.shared.database.AppUserRepository;
 import com.lms.backend.shared.database.PickingScanHistoryRepository;
 import com.lms.backend.shared.error.SharedMessageResponse;
 import com.lms.backend.shared.error.SharedRuleException;
+import com.lms.backend.shared.fulfillment.ChangedOrderGuard;
 import com.lms.backend.shared.fulfillment.PackageAssignments;
+import com.lms.backend.shared.log.SharedAuditLogWriter;
 import com.lms.backend.shared.log.SharedSecurityEvent;
 import com.lms.backend.shared.log.SharedSecurityLogWriter;
 import com.lms.backend.shared.login.SharedCurrentUserReader;
@@ -176,6 +178,7 @@ public class AdminTemporaryTestToolService {
     private final AdminRefundService adminTemporaryRunPrivacyCheckRefundService;
     private final JsonMapper adminTemporaryRunPrivacyCheckMapper;
     private final PackageAssignments packageAssignments;
+    private final SharedAuditLogWriter auditLog;
 
     /**
      * What it does: Receives the database and password helpers for the local test tools.
@@ -202,6 +205,7 @@ public class AdminTemporaryTestToolService {
             AdminHeldPackageService adminTemporaryRunPrivacyCheckHeldPackageService,
             AdminRefundService adminTemporaryRunPrivacyCheckRefundService,
             JsonMapper adminTemporaryRunPrivacyCheckMapper, PackageAssignments packageAssignments,
+            SharedAuditLogWriter auditLog,
             @Value("${lms.shared.bootstrap-admin-username:}") String adminTemporarySetUserStatusBootstrapUsername) {
         this.adminTemporaryTestUserRepository = adminTemporaryTestUserRepository;
         this.adminTemporaryCreateTestUserDatabase = adminTemporaryCreateTestUserDatabase;
@@ -226,6 +230,7 @@ public class AdminTemporaryTestToolService {
         this.adminTemporaryRunPrivacyCheckRefundService = adminTemporaryRunPrivacyCheckRefundService;
         this.adminTemporaryRunPrivacyCheckMapper = adminTemporaryRunPrivacyCheckMapper;
         this.packageAssignments = packageAssignments;
+        this.auditLog = auditLog;
     }
 
     // ===== SECTION 2: adminTemporaryViewTestMode =====
@@ -671,11 +676,8 @@ public class AdminTemporaryTestToolService {
         for (SharedOrderStatus orderStatus : SharedOrderStatus.values()) {
             String orderReference = adminTemporaryCreateSampleOrder(
                     orderStatus, null, null, null);
-            String adminTemporaryCreateSampleOrderSetStatusWord = orderStatus.name().replace('_', ' ')
-                    .toLowerCase(Locale.ROOT);
             adminTemporaryCreateSampleOrderSetMessage.add(orderReference + " ("
-                    + Character.toUpperCase(adminTemporaryCreateSampleOrderSetStatusWord.charAt(0))
-                    + adminTemporaryCreateSampleOrderSetStatusWord.substring(1) + ")");
+                    + ChangedOrderGuard.label(orderStatus.name()) + ")");
         }
         return new SharedMessageResponse(adminTemporaryCreateSampleOrderSetMessage.toString());
     }
@@ -1311,7 +1313,7 @@ public class AdminTemporaryTestToolService {
                 .param("packingTime", adminTemporaryCreateSampleOrderPackingTime)
                 .param("isPacked", adminTemporaryCreateSampleOrderIsPacked).query(Long.class).single();
         if (pickingFailed) {
-            adminTemporaryRecordMissingPick(orderID, pickingTaskID, paymentID, warehouseWorkerUserID,
+            adminTemporaryRecordMissingPick(orderID, orderReference, pickingTaskID, paymentID, warehouseWorkerUserID,
                     adminTemporaryCreateSampleOrderMugSKU, adminTemporaryCreateSampleOrderCurrentTime);
         }
         if (!adminTemporaryCreateSampleOrderHasAssignment) {
@@ -1577,13 +1579,16 @@ public class AdminTemporaryTestToolService {
 
     // TEMPORARY TEST CODE - remove before integration
     // A sample picking failure leaves one missing mug out of stock and the good units held.
-    private void adminTemporaryRecordMissingPick(Long orderID, Long pickingTaskID, Long paymentID, Long workerID,
-            String sku, OffsetDateTime failedAt) {
+    private void adminTemporaryRecordMissingPick(Long orderID, String orderReference, Long pickingTaskID, Long paymentID,
+            Long workerID, String sku, OffsetDateTime failedAt) {
+        String reason = "ITEMS_MISSING";
+        String note = "One unit was missing.";
         adminTemporaryCreateTestUserDatabase.sql("""
                 UPDATE picking_task SET failed_at = :time, failed_by_user_id = :workerID,
-                    failure_reason = 'ITEMS_MISSING', failure_note = 'One unit was missing.'
+                    failure_reason = :reason, failure_note = :note
                 WHERE picking_task_id = :taskID
-                """).param("time", failedAt).param("workerID", workerID).param("taskID", pickingTaskID).update();
+                """).param("time", failedAt).param("workerID", workerID).param("taskID", pickingTaskID)
+                .param("reason", reason).param("note", note).update();
         adminTemporaryCreateTestUserDatabase.sql("""
                 WITH changed AS (
                     UPDATE stock_reservation reservation SET quantity = reservation.quantity - 1
@@ -1609,6 +1614,9 @@ public class AdminTemporaryTestToolService {
                     physical_stock, :time, 'MISSING' FROM balance
                 """).param("orderID", orderID).param("workerID", workerID).param("sku", sku).param("time", failedAt)
                 .update();
+        auditLog.sharedWriteAuditLog(workerID, "PICKING_CANCELLED", "ORDER", orderID.toString(), null,
+                Map.of("orderReference", orderReference, "reason", reason, "units", List.of(Map.of("sku", sku, "units", 1)),
+                        "note", note));
     }
 
     // TEMPORARY TEST CODE - remove before integration

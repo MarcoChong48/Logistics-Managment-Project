@@ -3,11 +3,12 @@ import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { browser, startBrowser, until } from "./client-browser-harness.mjs";
-import { base, createWarehouseFixture, listQrCode, message, reference, sku, taskPath, token } from "./warehouse-browser-fixture.mjs";
+import { createWarehouseFixture, deliveryWorker, message, packageID, reference, sku, taskPath, token } from "./warehouse-browser-fixture.mjs";
 
 const staged = new URL("../../../../WholeSystemUI/.spring-preview/", import.meta.url);
 const entry = "/warehouse/redesign/index.html";
 const task = `${entry}#/warehouse/tasks/${reference}`;
+const ready = `${entry}#/warehouse/ready-for-pickup`;
 const skip = !browser ? "Chrome or Edge is required" : !existsSync(new URL(`.${entry}`, staged))
   ? "Run npm run build:preview:warehouse --prefix WholeSystemUI first" : false;
 const fixture = createWarehouseFixture();
@@ -124,19 +125,24 @@ test("a dropped scan replays after reload, reversal validates, and packing waits
   await scan(sku);
   await show("1 of 2 picked");
   await scan(sku);
-  await show("All units picked: confirm packing next.");
+  await show("All units picked: confirm packing next");
   assert.equal(state.packed, false);
   await press("Confirm packing");
   await show(`Confirm packing of order ${reference}?`);
   assert.equal(state.packed, false);
   await press("Confirm packing", "dialog[open]");
-  await show(`${reference}-PACKAGE`);
+  await show(`${deliveryWorker} collects the package.`);
+  await show(packageID);
   assert.equal(writes.find(write => write.endpoint === `${taskPath}/confirm-packing`).body, null);
-  assert.equal(state.pickup, undefined);
-  await press("Create pickup list");
-  await press("Show list QR");
-  await show(listQrCode);
-  assert.match(writes.find(write => write.endpoint === `${base}/pickup-list`).body.requestId, /^[0-9a-f-]{36}$/);
+  assert.equal(writes.at(-1).endpoint, `${taskPath}/confirm-packing`);
+  await open(ready);
+  const packageLink = `a[aria-label=${JSON.stringify(`Package ${packageID} of order ${reference}`)}]`;
+  const linkedPackage = `document.querySelector(${JSON.stringify(packageLink)})`;
+  await wait(`Boolean(${linkedPackage})`, "the assigned package on Ready for pickup");
+  await show(deliveryWorker);
+  await evaluate(`${linkedPackage}.click()`);
+  await wait(`location.hash.endsWith(${JSON.stringify(`/ready-for-pickup/${reference}`)})`, "the package detail route");
+  await show(`${deliveryWorker} collects the package.`);
   assert.ok(reads.filter(path => path === "/summary").length > 1);
   assert.ok(reads.filter(path => path === "/activity").length > 1);
   assert.ok(writes.every(write => write.csrf === token));
@@ -179,15 +185,15 @@ test("the scan log masks an unknown scanned value and notices are read with CSRF
     [["/notifications/18/read", token], ["/notifications/read-all", token]]);
 });
 
-test("an unavailable pickup list leaves the packed task and package QR usable on a phone", { skip }, async () => {
-  const { writes } = await reset({ packed: true, picked: 2, deliveryEnabled: false });
-  await harness.command("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+test("the full order reference and package label fit a phone before a worker is assigned", { skip }, async () => {
+  const { writes } = await reset({ packed: true, picked: 2, assignedDeliveryWorker: null });
+  await harness.command("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   try {
     await open(task);
-    await show("Pickup list creation is unavailable on this server.");
-    await press("Show package QR");
-    await show(`${reference}-PACKAGE`);
-    assert.equal(await evaluate(containsText("Create pickup list")), false);
+    await show("Waiting for a Delivery Worker");
+    await show(reference);
+    await show(packageID);
+    await wait(`Boolean(${findButton("Print label")})`, "the print label control");
     assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), true);
     assert.deepEqual(writes, []);
   } finally {
@@ -195,14 +201,14 @@ test("an unavailable pickup list leaves the packed task and package QR usable on
   }
 });
 
-test("a failed pickup-list read blocks creation and can be retried", { skip }, async () => {
-  const { state, writes } = await reset({ packed: true, picked: 2, pickupReadFailed: true });
-  await open(task);
-  await show("Pickup list read failed.");
-  assert.equal(await evaluate(containsText("Create pickup list")), false);
-  state.pickupReadFailed = false;
-  await press("Retry loading the pickup list");
-  await wait(buttonIsReady("Create pickup list"), "pickup list creation after a successful read");
+test("a failed ready-packages read can be retried", { skip }, async () => {
+  const { state, writes } = await reset({ packed: true, picked: 2, readyReadFailed: true });
+  await open(ready);
+  await show("Ready packages unavailable.");
+  state.readyReadFailed = false;
+  await press("Load again");
+  await show(packageID);
+  await show(deliveryWorker);
   assert.deepEqual(writes, []);
 });
 
@@ -214,7 +220,7 @@ test("an order owned by another worker is refused and a shortage leaves only the
 
   const { writes } = await reset({ picked: 2, assigned: true, hasOpenShortage: true });
   await open(task);
-  await show("A shortage case of this order waits for an Admin decision.");
+  await show("A shortage case of this order waits for an Admin.");
   assert.equal(await evaluate(containsText("Resolve after restock")), false);
   assert.equal(await evaluate(buttonIsReady("Report shortage")), false);
   assert.equal(await evaluate(buttonIsReady("Confirm packing")), false);

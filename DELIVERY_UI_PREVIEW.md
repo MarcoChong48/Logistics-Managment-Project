@@ -23,30 +23,20 @@ Delivery sign-in and the shared Welcome link point to `/delivery/redesign/index.
 
 ## Fixtures
 
-In Admin Users create the Delivery Workers `demo_driver` and `demo_driver_2` and Warehouse Worker `demo_picker`, then complete their first-login password changes. The current Admin rule accepts underscores in usernames. In Admin Test tools, use **Create picking order** for `demo_picker`. Open each assigned task through the current Warehouse pages, scan its remaining product units, and confirm packing. Use **Create Pickup List** for a single-package case. Leave the five orders for multi-package cases packed without lists.
+Use the [Changes Preview guide](CHANGES_PREVIEW.md) to start the current preview. In Admin Users, create two active Delivery Workers and a Warehouse Worker and complete their first-login password changes. In Admin Test tools, create a picking order for the Warehouse Worker. Scan the remaining units and confirm packing. Repeat for each package the test needs. The system assigns packages when they are packed.
 
-Each SQL invocation requires the Delivery preview database and one group of two or three already-packed order references. The script checks first-pickup and payment eligibility and writes one unassigned list with its pending items. The Delivery workspace assigns the list. Use only the Delivery preview project.
-
-```powershell
-Get-Content -Raw preview-fixtures/delivery-multi-package-lists.sql |
-  docker @stack exec -T db psql -X -U lms -d lms_delivery_preview `
-    -v preview_project=lms-delivery-redesign-preview -v order_references=TEST-0003,TEST-0004
-Get-Content -Raw preview-fixtures/delivery-multi-package-lists.sql |
-  docker @stack exec -T db psql -X -U lms -d lms_delivery_preview `
-    -v preview_project=lms-delivery-redesign-preview -v order_references=TEST-0005,TEST-0006,TEST-0007
-```
-
-Use the references printed for your own fixtures on a fresh volume. The December 1 run prepared lists 3 and 4 with the orders above, plus Warehouse-created list 5 for `TEST-0008`. Admin Test tools prepared `TEST-0001` and `TEST-0002` as packages held by `demo_driver` for the failure and reassignment cases.
-
-The live test runner uses preview credentials supplied through `LMS_DELIVERY_PREVIEW_*` environment variables. Supply `DRIVER`, `OTHER_DRIVER`, and `ADMIN` usernames and passwords with that prefix, for example `LMS_DELIVERY_PREVIEW_DRIVER_PASSWORD`. Use fresh fixtures for each run that changes state. Install Playwright's Chromium and the Python `qrcode` package for the browser camera test.
+The optional fixture query prints the package IDs, package codes, and assigned Delivery Workers for two or three packed orders in Changes Preview. Supply the order references from your run. Sign in as the assigned Delivery Worker and collect by package ID or package QR.
 
 ```powershell
-Set-Location WholeSystemUI
-python tests/flows_delivery_live.py --with-camera
-python tests/flows_delivery_live.py --visual-only --visual-role OTHER_DRIVER
+$changesStack = @('compose','-f','compose.yaml','-f','compose.delivery-integration.yaml','-f','compose.changes-preview.yaml')
+Get-Content -Raw preview-fixtures/delivery-assigned-packages.sql |
+  docker @changesStack exec -T db psql -X -U lms -d lms_changes_preview `
+    -v preview_project=lms-changes-preview -v order_references=TEST-0003,TEST-0004
 ```
 
 ## Verification on 1–2 December 2026
+
+These results record the earlier `delivery-react-preview` branch and its pickup-list rules. Its December 1 fixture run prepared lists 3, 4 and 5. Admin Test tools prepared packages for `TEST-0001` and `TEST-0002` held by `demo_driver` for the failure and reassignment cases.
 
 | Case | Preview result |
 | --- | --- |

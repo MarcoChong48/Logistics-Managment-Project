@@ -38,6 +38,7 @@ interface Entry {
 }
 
 const ICON = "size-[18px] shrink-0";
+const HEADER_BUTTON = "whitespace-nowrap max-[389px]:gap-1.5 max-[389px]:px-2";
 const GROUPS: Array<{ label: string | null; entries: Entry[] }> = [
   { label: null, entries: [{ to: "/admin/dashboard", label: "Dashboard", icon: <LayoutDashboard aria-hidden="true" className={ICON} /> }] },
   {
@@ -309,9 +310,9 @@ export function AdminFrame() {
       )}
 
       <div className="min-w-0">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-paper/95 px-3 backdrop-blur-sm sm:gap-3 sm:px-6 lg:h-[60px] lg:gap-4 lg:px-8">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b border-line bg-paper/95 px-2 backdrop-blur-sm min-[350px]:gap-1.5 min-[350px]:px-2.5 min-[390px]:gap-2 min-[390px]:px-3 sm:gap-3 sm:px-6 lg:h-[60px] lg:gap-4 lg:px-8">
           {!desktop && (
-            <Button small onClick={() => setDrawerOpen(true)} icon={<Menu aria-hidden="true" className="size-4" />} aria-haspopup="dialog">
+            <Button small onClick={() => setDrawerOpen(true)} icon={<Menu aria-hidden="true" className="size-4 shrink-0" />} aria-haspopup="dialog" className={HEADER_BUTTON}>
               Menu
             </Button>
           )}
@@ -321,11 +322,11 @@ export function AdminFrame() {
             role="timer"
             aria-label={`Session ends in ${formatSessionLeft(remaining)}`}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full text-label tabular",
-              remaining <= 120_000 ? "bg-apricot-tint px-2.5 py-1 font-semibold text-terracotta" : "text-ink-muted",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full text-label tabular",
+              remaining <= 120_000 ? "bg-apricot-tint px-1.5 py-1 font-semibold text-terracotta min-[390px]:px-2.5" : "text-ink-muted",
             )}
           >
-            <Clock aria-hidden="true" className="size-4" />
+            <Clock aria-hidden="true" className="hidden size-4 min-[350px]:block" />
             <span className="hidden md:inline">Session ends in</span>
             <span aria-hidden="true">{formatSessionLeft(remaining)}</span>
           </span>
@@ -342,7 +343,7 @@ export function AdminFrame() {
               </a>
             </>
           )}
-          <Button small busy={loggingOut} onClick={doLogout} icon={<LogOut aria-hidden="true" className="size-4" />}>
+          <Button small busy={loggingOut} onClick={doLogout} icon={<LogOut aria-hidden="true" className="size-4 shrink-0" />} className={HEADER_BUTTON}>
             Log out
           </Button>
         </header>

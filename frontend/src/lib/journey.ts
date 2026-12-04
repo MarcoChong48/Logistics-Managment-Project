@@ -2,7 +2,14 @@
 // status, also backwards, so the status alone decides how far the order is. Times from before the order went back are not shown.
 
 import type { OrderStatus } from "../api/types";
-import type { JourneyStop } from "../api/queries";
+
+export interface JourneyStop {
+  key: string;
+  label: string;
+  state: "done" | "current" | "problem" | "upcoming" | "ended";
+  time: number | null;
+  note: string | null;
+}
 
 const STEPS = ["Placed", "Paid", "Picking", "Packed", "Shipped", "Out for delivery", "Delivered"];
 

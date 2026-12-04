@@ -2,7 +2,7 @@
   "name": "lms-admin-web-app",
   "private": true,
   "version": "1.0.0",
-  "description": "LMS Admin web app: the redesigned Admin pages of the Logistics Management System (React + Tailwind, stand-in API with sample data).",
+  "description": "LMS Admin web app: the redesigned Admin pages of the Logistics Management System (React + Tailwind, Spring API).",
   "type": "module",
   "scripts": {
     "dev": "vite",

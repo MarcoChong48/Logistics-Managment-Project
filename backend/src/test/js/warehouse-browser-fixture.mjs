@@ -1,11 +1,13 @@
 export const prefix = "/api/warehouse";
-export const reference = "ORD-WH-37";
+export const reference = "ORD-WH-370123456789012345678901234567890";
 export const sku = "SKU-WH-37";
 export const base = "/orders/" + reference;
 export const taskPath = base + "/picking-task";
 export const token = "warehouse-fixture-csrf";
 export const message = '<img src=x onerror="window.warehouseInjected=true">';
-export const listQrCode = "PL-68538952-7806-49ce-84dd-10ca65b1ab1b";
+export const packageID = "9007199254740993";
+export const packageCode = reference + "-PACKAGE";
+export const deliveryWorker = "delivery-fixture";
 
 const time = "2026-11-23T01:00:00Z";
 const username = "warehouse-fixture";
@@ -22,7 +24,7 @@ export function createWarehouseFixture() {
     writes = [];
     state = {
       loggedIn: true, role: "WAREHOUSE_WORKER", forced: false, picked: 0, packed: false,
-      deliveryEnabled: true, notices: [{ ...notice }, { ...notice, notificationID: 19 }],
+      assignedDeliveryWorker: deliveryWorker, notices: [{ ...notice }, { ...notice, notificationID: 19 }],
       commandResults: new Map(), scanErrors: [], ...overrides,
     };
     return { state, reads, writes };
@@ -44,7 +46,21 @@ export function createWarehouseFixture() {
       canScan: !state.packed, canConfirmPacking: state.picked === 2 && !state.packed && !state.hasOpenShortage,
       startTime: state.picked ? time : null, confirmPackingTime: state.packed ? time : null,
       hasOpenShortage: Boolean(state.hasOpenShortage),
+      canCancelPicking: !state.hasOpenShortage,
+      pickingFailure: null,
+      packing: state.packed ? {
+        ...readyPackage(), packedBy: username, packedTime: time, isRedelivery: false,
+        waitsForCollection: true, heldBy: null, eventList: [], returnCheck: null,
+      } : null,
       lineList: [{ orderItemID: 42, sku, productName: "Fixture product", orderedQuantity: 2, pickedQuantity: order().unitsPicked }],
+    };
+  }
+
+  function readyPackage() {
+    return {
+      packageID, packageCode, orderReference: reference, orderStatus: order().orderStatus,
+      readyTime: time, assignedTime: state.assignedDeliveryWorker ? time : null,
+      assignedDeliveryWorker: state.assignedDeliveryWorker, units: 2,
     };
   }
 
@@ -68,6 +84,12 @@ export function createWarehouseFixture() {
       const mine = orders.filter(item => item.isMine);
       if (endpoint === "/summary") return json(200, { availableOrderCount: available.length, myTaskCount: mine.length,
         unreadAdminNotificationCount: state.notices.filter(item => !item.isRead).length, newOrderReferenceList: [] });
+      if (endpoint === "/work") return json(200, { readyForPickup: Number(state.packed), returnsToCheck: 0,
+        shortfall: 0, lowStock: 0, openShortages: Number(Boolean(state.hasOpenShortage)), shortfallProducts: [] });
+      if (endpoint === "/ready-packages" && state.readyReadFailed) return json(503, { message: "Ready packages unavailable." });
+      if (endpoint === "/ready-packages") return json(200, {
+        packageRowList: state.packed ? [readyPackage()] : [], isLimited: false,
+      });
       if (endpoint === "/orders/available" && state.queueFailed) return json(503, { message: "Queue unavailable." });
       if (endpoint === "/orders/available") return json(200, { orderRowList: available, isLimited: false });
       if (endpoint === "/orders") return json(200, { orderRowList: orders, isLimited: false });
@@ -82,13 +104,8 @@ export function createWarehouseFixture() {
       if (endpoint === taskPath) return state.otherWorker ? json(403, {
         code: "WAREHOUSE_TASK_NOT_YOURS", message: "This order is being picked by another worker.",
       }) : json(200, task());
-      if (endpoint === base) return json(200, { ...current, lineList: task().lineList,
+      if (endpoint === base) return json(200, { ...current, lineList: task().lineList, canViewPacking: state.packed,
         timelineRowList: [{ time, orderReference: reference, kind: "CREATED", text: "Order created." }] });
-      if (endpoint === base + "/package") return json(200, { packageQrCode: reference + "-PACKAGE" });
-      if (endpoint === base + "/pickup-list") {
-        if (state.pickupReadFailed) return json(500, { code: "SHARED_SERVER_ERROR", message: "Pickup list read failed." });
-        return state.deliveryEnabled ? json(200, state.pickup || {}) : json(404, { code: "SHARED_NOT_FOUND" });
-      }
       return json(404, { code: "NOT_FOUND" });
     }
 
@@ -127,9 +144,6 @@ export function createWarehouseFixture() {
     } else if (endpoint === taskPath + "/confirm-packing") {
       state.packed = true;
       result = { result: "PACKED", message: "Packing confirmed.", task: task() };
-    } else if (endpoint === base + "/pickup-list") {
-      state.pickup = { pickupListId: "51", listQrCode };
-      result = state.pickup;
     } else {
       return json(404, { code: "NOT_FOUND" });
     }

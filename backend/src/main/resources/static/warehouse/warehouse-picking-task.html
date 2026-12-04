@@ -68,14 +68,12 @@
         <p id="pack-reason" class="shared-note">Pick all ordered units before confirming packing.</p>
         <div id="package-label" class="warehouse-label" hidden>
           <h3 class="shared-card-part-title">Package label</h3>
-          <p id="package-code"></p>
+          <dl class="warehouse-facts">
+            <div><dt>Package ID</dt><dd id="package-id"></dd></div>
+            <div><dt>Package code</dt><dd id="package-code"></dd></div>
+          </dl>
+          <p id="package-assignment" class="shared-note" role="status" hidden></p>
           <a class="shared-button" id="package-qr" target="_blank" rel="noopener">Open package QR</a>
-        </div>
-        <div id="pickup-list" class="warehouse-label" hidden>
-          <h3 class="shared-card-part-title">Pickup List</h3>
-          <p id="pickup-list-status" class="shared-note" role="status"></p>
-          <button class="shared-button" type="button" id="create-pickup-list" hidden disabled>Create Pickup List</button>
-          <a class="shared-button" id="pickup-list-qr" target="_blank" rel="noopener" hidden>Open Pickup List QR</a>
         </div>
       </div>
       </section>

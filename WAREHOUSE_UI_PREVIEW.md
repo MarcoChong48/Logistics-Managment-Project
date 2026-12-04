@@ -24,13 +24,18 @@ Warehouse sign-in and the shared Welcome link point to the React Overview with `
 
 ## Fixtures and repeatable checks
 
-Use Admin Test tools to make the sample orders and shortage cases. The live runner can also provision the disposable `demo_picker`, `demo_driver`, and `demo_driver_2` accounts. On its first run set `LMS_WAREHOUSE_PREVIEW_BOOTSTRAP_PASSWORD` to the local bootstrap password. The runner saves the generated passwords in ignored local output. On a reused preview the assigned driver can be a generated fixture from a previous run. The runner verifies that fixture account on the Warehouse database and uses the Admin temporary-password flow for it.
+The live flow runner in this branch targets [Changes Preview](CHANGES_PREVIEW.md) on port 18097. It uses `LMS_BOOTSTRAP_ADMIN_USERNAME` and `LMS_CHANGES_PREVIEW_ADMIN_PASSWORD` in the checkout's ignored `.env` to create test orders, and provisions disposable `demo_picker`, `demo_driver`, and `demo_driver_2` accounts. It saves their generated passwords in ignored local output. On a reused database, the assigned driver can be a generated fixture from a previous run. The runner verifies that fixture account and uses the Admin temporary-password flow for it.
 
-Run with Python Playwright and its Chromium browser installed. The live runner changes test orders on the Warehouse preview.
+Run with Python Playwright and its Chromium browser installed. The flow runner changes test orders on Changes Preview. The following visual commands belong to the historical Warehouse preview on port 18094 and require its own fixtures.
 
 ```powershell
 Set-Location WholeSystemUI
 python tests/flows_warehouse_live.py
+```
+
+For the historical preview, use the fixture references and credentials saved from its own run.
+
+```powershell
 $out = 'test-output/warehouse-live'
 $cases = Get-Content "$out/references.json" -Raw | ConvertFrom-Json
 $credentials = Get-Content "$out/.fixture-passwords.json" -Raw | ConvertFrom-Json

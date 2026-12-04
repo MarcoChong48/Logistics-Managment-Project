@@ -3,7 +3,7 @@ import { byId, button, list, orderPath, reportError, rows, statusBadge } from ".
 function storedAction(key) {
   try {
     const action = JSON.parse(sessionStorage.getItem(key));
-    if (action && ["scan", "reverse", "pack", "list"].includes(action.kind)) return action;
+    if (action && ["scan", "reverse", "pack"].includes(action.kind)) return action;
   } catch {
     // A blocked or unavailable tab store still allows a retry on the current page.
   }
@@ -22,14 +22,11 @@ export function pickingTask(api, updateSummary, username) {
   const reverseQuantity = byId("reverse-quantity");
   const reverseReason = byId("reverse-reason");
   const packDialog = byId("pack-dialog");
-  const pickupButton = byId("create-pickup-list");
-  const pickupQR = byId("pickup-list-qr");
   const retry = byId("retry-action");
-  const actionLabels = { scan: "scan", reverse: "pick reversal", pack: "packing confirmation", list: "Pickup List creation" };
+  const actionLabels = { scan: "scan", reverse: "pick reversal", pack: "packing confirmation" };
   let pending = storedAction(key);
   let working = false;
   let task;
-  let canCreateList = false;
   let selectedLine;
   let refreshVersion = 0;
 
@@ -48,7 +45,6 @@ export function pickingTask(api, updateSummary, username) {
     sku.disabled = blocked || !task.canScan;
     byId("record-scan").disabled = sku.disabled;
     byId("pack-task").disabled = blocked || !task.canConfirmPacking;
-    pickupButton.disabled = blocked || !canCreateList;
     for (const control of byId("task-items").querySelectorAll("button")) control.disabled = blocked;
     retry.hidden = !pending;
     retry.disabled = working;
@@ -85,6 +81,7 @@ export function pickingTask(api, updateSummary, username) {
       : task.canConfirmPacking ? "All ordered units have been picked."
       : "Packing requires the assigned worker and all ordered units picked.";
     byId("order-qr").href = "/api/warehouse" + base + "/qr-code";
+    renderPackage(task.packing);
     rows("task-items", lines, ["SKU", "Product", "Ordered", "Picked", "Actions"], "There are no items on this order.",
       line => [line.sku, line.productName, String(line.orderedQuantity), String(line.pickedQuantity),
         task.isMine && task.canScan && line.pickedQuantity > 0
@@ -92,44 +89,18 @@ export function pickingTask(api, updateSummary, username) {
     controls();
   }
 
-  async function labels(version) {
-    canCreateList = false;
-    pickupButton.hidden = true;
-    pickupQR.hidden = true;
-    const packed = task.taskStatus === "PACKED" && !!task.confirmPackingTime;
-    byId("package-label").hidden = !packed;
-    byId("pickup-list").hidden = !packed;
-    if (!packed) return;
+  function renderPackage(packing) {
+    byId("package-label").hidden = !packing;
+    if (!packing) return;
 
-    const [packageResult, listResult] = await Promise.allSettled([api(base + "/package"), api(base + "/pickup-list")]);
-    if (version !== refreshVersion) return;
-    const packageQR = byId("package-qr");
-    const code = packageResult.value?.packageQrCode;
-    byId("package-code").textContent = code || "Could not load the package label. Refresh to try again.";
-    packageQR.hidden = !code;
-    if (code) packageQR.href = "/api/warehouse" + base + "/package/qr-code";
-
-    const listStatus = byId("pickup-list-status");
-    if (listResult.status === "rejected") {
-      listStatus.textContent = listResult.reason?.status === 404
-        ? "Pickup List creation is unavailable on this server."
-        : "Could not load the Pickup List. Refresh to try again.";
-      return;
-    }
-    const saved = listResult.value;
-    if (saved?.pickupListId && saved.listQrCode) {
-      listStatus.textContent = saved.listQrCode;
-      pickupQR.href = "/api/warehouse" + base + "/pickup-list/" + encodeURIComponent(saved.pickupListId) + "/qr-code";
-      pickupQR.hidden = false;
-      return;
-    }
-    if (!saved || typeof saved !== "object" || Object.keys(saved).length > 0) {
-      listStatus.textContent = "Could not read the Pickup List. Refresh to try again.";
-      return;
-    }
-    canCreateList = task.orderStatus === "READY_FOR_PICKUP";
-    pickupButton.hidden = !canCreateList;
-    listStatus.textContent = canCreateList ? "The package is ready for a Pickup List." : "No active Pickup List.";
+    byId("package-id").textContent = packing.packageID;
+    byId("package-code").textContent = packing.packageCode;
+    byId("package-qr").href = "/api/warehouse" + base + "/package/qr-code";
+    const assignment = byId("package-assignment");
+    assignment.hidden = !packing.waitsForCollection;
+    assignment.textContent = packing.assignedDeliveryWorker
+      ? packing.assignedDeliveryWorker + " collects the package."
+      : "Waiting for a Delivery Worker.";
   }
 
   async function load() {
@@ -141,7 +112,6 @@ export function pickingTask(api, updateSummary, username) {
       list(data, "lineList");
       task = data;
       render();
-      await labels(version);
     } catch (error) {
       if (version === refreshVersion) {
         task = null;
@@ -161,19 +131,16 @@ export function pickingTask(api, updateSummary, username) {
     const path = {
       scan: taskPath + "/scans",
       reverse: taskPath + "/items/" + encodeURIComponent(action.orderItemID) + "/picked-quantity",
-      pack: taskPath + "/confirm-packing",
-      list: base + "/pickup-list"
+      pack: taskPath + "/confirm-packing"
     }[action.kind];
     try {
       const result = await api(path, "POST", action.body);
-      const isList = action.kind === "list";
-      if (isList ? !result?.pickupListId || !result.listQrCode : typeof result?.message !== "string") {
+      if (typeof result?.message !== "string") {
         throw new Error("The server response could not be confirmed.");
       }
       save(null);
       const rejected = result.result === "REJECTED";
-      sharedShowInlineMessage(feedback, rejected ? "ERROR" : "SUCCESS",
-        isList ? "Pickup List created." : result.message);
+      sharedShowInlineMessage(feedback, rejected ? "ERROR" : "SUCCESS", result.message);
       if (action.kind === "scan") sku.value = "";
     } catch (error) {
       const definiteReply = error?.status >= 400 && error.status < 500
@@ -217,9 +184,6 @@ export function pickingTask(api, updateSummary, username) {
   byId("confirm-pack").addEventListener("click", () => {
     sharedCloseDialog(packDialog);
     if (!working && !pending && task?.canConfirmPacking) run({ kind: "pack", body: null });
-  });
-  pickupButton.addEventListener("click", () => {
-    if (!pickupButton.disabled) run({ kind: "list", body: { requestId: crypto.randomUUID() } });
   });
   retry.addEventListener("click", () => { if (pending) run(pending); });
   if (pending) {

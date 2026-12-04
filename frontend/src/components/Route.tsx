@@ -7,9 +7,9 @@ import { Link } from "react-router";
 import { ArrowLeft, ArrowRight, Check, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { formatTime } from "../lib/format";
+import type { JourneyStop } from "../lib/journey";
 import { statusLook } from "../lib/status";
 import type { OrderStatus } from "../api/types";
-import type { JourneyStop } from "../api/queries";
 import { familyDot } from "./ui";
 
 const MAIN: OrderStatus[] = ["AWAITING_PAYMENT", "READY_FOR_PICKING", "PICKING", "READY_FOR_PICKUP", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"];
