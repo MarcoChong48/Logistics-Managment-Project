@@ -1,160 +1,174 @@
-// Returns (work page, MASTER 11.1 and 19.4): report the return of a package (after a failed delivery, or before any
-// attempt when something is wrong), and follow the returns already reported: the warehouse's receipt and what
-// happens next.
+// Returns (work page, MASTER 11.1 and 19.4; CHANGE_PLAN.md 4.7): every package that goes back to the warehouse on one list, the ones to hand
+// back first, then the ones the Warehouse has not checked yet. Finished returns follow with their result.
 
 import { useState } from "react";
-import { RefreshCw, Undo2 } from "lucide-react";
-import { AllClear, Button, CellMain, CellSub, EmptyState, Flag, Note, PageHeader, Slip, SlipHeader, SlipStrip, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
+import { ChevronDown, RefreshCw, Undo2 } from "lucide-react";
+import { AllClear, Button, EmptyState, Flag, Note, PageHeader, Slip, SlipHeader, SlipStrip, StatusBadge, TimeText } from "../../shared/components/ui";
 import { DataTable, type Column } from "../../shared/components/DataTable";
 import { Pager } from "../../shared/components/Pager";
 import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
+import { useWideTables, useWideWorkTables } from "../../shared/lib/useMediaQuery";
 import { startOfToday } from "../../shared/lib/clock";
 import { plural } from "../../shared/lib/format";
 import { hidePrivateValue } from "../../shared/lib/privacy";
 import type { ReturnRecord, Task } from "../api/types";
 import { LoadFailed, PageLoading } from "../components/PageStates";
-import { ReportReturnDialog } from "../components/Dialogs";
-import { countsOf, FAILURE_WORDS, RETURNS_UNAVAILABLE, reviewLine } from "../lib/words";
-import { anyPending } from "../lib/usePendingChange";
+import { HandBackDialog } from "../components/Dialogs";
+import { LostAnswer } from "../components/LostAnswer";
+import { OrderChanged, type Over } from "../components/OrderChanged";
+import { PackageLink } from "../components/PackageLink";
+import { countsOf, FAILURE_WORDS, mustGoBack, onTheWayBack, phaseOf, RETURNS_UNAVAILABLE, returnWord, sortTasks } from "../lib/words";
+import { useWaitingChange } from "../lib/usePendingChange";
 
 const PAGE = 20;
+
+/** A package on its way back: still to hand back (`task`), or handed back and not checked yet. */
+interface Going {
+  id: string;
+  orderReference: string;
+  word: string;
+  why: string;
+  /** When it was handed back, or when its order was cancelled. */
+  since: number | null;
+  task: Task | null;
+}
 
 export function ReturnsPage() {
   const workspace = useDeliveryWorkspace();
   const { values, set } = useListParams({ page: "1" });
+  const tableFromXl = useWideWorkTables();
+  const tableFromMd = useWideTables();
   const [dialog, setDialog] = useState<Task | null>(null);
+  const [over, setOver] = useState<Over | null>(null);
+  const blocked = Boolean(useWaitingChange().pending);
 
   if (workspace.status === "loading") return <PageLoading title="Returns" />;
   if (workspace.status === "error" || !workspace.data) return <LoadFailed title="Returns" message={workspace.message} onRetry={workspace.reload} />;
 
   const ws = workspace.data;
   const c = countsOf(ws, startOfToday());
-  const blocked = anyPending() ? "Retry the last change first." : null;
-  const returnable = ws.tasks.filter((t) => t.canReturn).sort((a, b) => (a.status === "DELIVERY_FAILED" ? 0 : 1) - (b.status === "DELIVERY_FAILED" ? 0 : 1) || a.orderReference.localeCompare(b.orderReference));
-  const records = ws.returns;
-  const pageCount = Math.max(1, Math.ceil(records.length / PAGE));
+  const failure = (t: Task) => ws.attempts.find((a) => a.orderReference === t.orderReference && a.outcome === "FAILED")?.reason;
+  const why = (t: Task) => (phaseOf(t) === "moved" ? "An Admin moved this delivery to another worker." : `The delivery failed: ${(FAILURE_WORDS[failure(t) ?? "OTHER"] ?? "Other").toLowerCase()}.`);
+  const tasks = sortTasks(ws);
+  const going: Going[] = [
+    ...tasks.filter(mustGoBack).map((t) => ({ id: t.id, orderReference: t.orderReference, word: t.status, why: why(t), since: null, task: t })),
+    ...onTheWayBack(ws).map((r) => ({ id: r.packageId, orderReference: r.orderReference, word: returnWord(r), why: r.bringBack ? "Bring it back: the order was cancelled." : `“${hidePrivateValue(r.reason)}”`, since: r.createdAt, task: null })),
+  ];
+  const notDelivered = tasks.filter((t) => t.canReturn && !mustGoBack(t));
+  const finished = ws.returns.filter((r) => r.status !== "AWAITING_WAREHOUSE");
+  const pageCount = Math.max(1, Math.ceil(finished.length / PAGE));
   const page = Math.min(pageCount, Math.max(1, Number(values.page) || 1));
-  const flags = new Map(ws.reviewQueue.filter((r) => r.type === "CLIENT_REMINDER" || r.type === "FINAL_REVIEW").map((r) => [r.reference, reviewLine(r, ws).flag.label]));
 
-  const lastFailure = (ref: string) => ws.attempts.find((a) => a.orderReference === ref && a.outcome === "FAILED");
-
-  const returnColumns: Column<Task>[] = [
+  const goingColumns: Column<Going>[] = [
     {
-      key: "order",
-      title: "Order",
+      key: "package",
+      title: "Package ID",
       mobile: "title",
-      cell: (t) => (
-        <>
-          <CellMain>
-            <TextLink to={`/delivery/deliveries/${t.orderReference}`}>{t.orderReference}</TextLink>
-          </CellMain>
-          <CellSub>
-            <span className="whitespace-nowrap">{t.qrCode}</span>
-          </CellSub>
-        </>
+      cell: (r) => (
+        <PackageLink id={r.id} orderReference={r.orderReference} isTable={tableFromXl} flag={r.task && phaseOf(r.task) === "moved" && <Flag family="closed">Reassigned</Flag>} />
       ),
     },
-    { key: "state", title: "State", mobile: "aside", cell: (t) => <StatusBadge word={t.status} /> },
-    {
-      key: "why",
-      title: "Why it goes back",
-      mobile: "wide",
-      cell: (t) => {
-        const failure = lastFailure(t.orderReference);
-        return t.status === "DELIVERY_FAILED" ? <span>The delivery failed{failure?.reason ? `: ${FAILURE_WORDS[failure.reason]?.toLowerCase() ?? "other"}` : ""}.</span> : <span>Not delivered yet. Return it only when something is wrong with it.</span>;
-      },
-    },
-    {
-      key: "items",
-      title: "Items",
-      mobile: "wide",
-      cell: (t) => (
-        <ul className="space-y-0.5">
-          {t.products.map((p) => (
-            <li key={p.sku} className="tabular text-pretty">
-              {p.quantity} × {p.name}
-            </li>
-          ))}
-        </ul>
-      ),
-    },
+    { key: "state", title: "State", mobile: "aside", cell: (r) => <StatusBadge word={r.word} /> },
+    { key: "why", title: "Why", mobile: "wide", className: "min-w-[220px]", cell: (r) => r.why },
+    { key: "since", title: "Since", mobile: "wide", mobileHidden: (r) => r.since === null, cell: (r) => <TimeText time={r.since} /> },
     {
       key: "actions",
       title: "Actions",
       mobile: "actions",
-      cell: (t) => (
-        <Button small level="secondary" onClick={() => setDialog(t)} blocked={Boolean(blocked)} aria-label={`Report return of order ${t.orderReference}`}>
-          Report return
-        </Button>
-      ),
+      mobileHidden: (r) => !r.task,
+      cell: (r) =>
+        r.task ? (
+          <Button small onClick={() => setDialog(r.task)} blocked={blocked} aria-label={`Hand back to the warehouse: package ${r.id}`} className="whitespace-nowrap max-md:w-full">
+            Hand back to the warehouse
+          </Button>
+        ) : (
+          <span className="text-ink-muted">Bring it to the warehouse</span>
+        ),
     },
   ];
 
-  const recordColumns: Column<ReturnRecord>[] = [
-    {
-      key: "order",
-      title: "Order",
-      mobile: "title",
-      cell: (r) => (
-        <>
-          <CellMain>
-            <TextLink to={`/delivery/deliveries/${r.orderReference}`}>{r.orderReference}</TextLink>
-            {flags.has(r.orderReference) && r.followUpStatus === "AWAITING_CLIENT_INSTRUCTION" && <Flag family="waiting">{flags.get(r.orderReference)}</Flag>}
-          </CellMain>
-          <CellSub>Return {r.id}</CellSub>
-        </>
-      ),
-    },
-    { key: "state", title: "State", mobile: "aside", cell: (r) => <StatusBadge word={r.status} /> },
-    { key: "followUp", title: "Follow-up", mobile: "field", mobileHidden: (r) => !r.followUpStatus, cell: (r) => (r.followUpStatus ? <StatusBadge word={r.followUpStatus} /> : <span className="text-ink-muted">-</span>) },
-    { key: "reported", title: "Reported", mobile: "field", cell: (r) => <TimeText time={r.createdAt} /> },
-    { key: "received", title: "Received", mobile: "field", mobileHidden: (r) => r.receivedAt === null, cell: (r) => <TimeText time={r.receivedAt} /> },
-    { key: "condition", title: "Condition", mobile: "field", mobileHidden: (r) => r.condition === null, cell: (r) => (r.condition ? (r.condition === "DAMAGED" ? "Damaged" : "Intact") : <span className="text-ink-muted">-</span>) },
-    { key: "reason", title: "Reason", mobile: "wide", className: "min-w-[200px]", cell: (r) => <span>“{hidePrivateValue(r.reason)}”</span> },
+  const finishedColumns: Column<ReturnRecord>[] = [
+    { key: "package", title: "Package ID", mobile: "title", className: "min-w-[132px]", cell: (r) => <PackageLink id={r.packageId} orderReference={r.orderReference} isTable={tableFromMd} /> },
+    { key: "result", title: "Result", mobile: "aside", cell: (r) => <StatusBadge word={returnWord(r)} /> },
+    { key: "handedBack", title: "Handed back", mobile: "field", cell: (r) => <TimeText time={r.createdAt} /> },
+    { key: "checked", title: "Checked", mobile: "field", cell: (r) => <TimeText time={r.receivedAt} /> },
+    { key: "reason", title: "Reason", mobile: "wide", cell: (r) => <span>“{hidePrivateValue(r.reason)}”</span> },
   ];
 
   return (
     <>
       <PageHeader
         title="Returns"
-        count={c.returns === 0 ? "Nothing to bring back. All clear." : [c.toReport > 0 ? `${plural(c.toReport, "failed delivery", "failed deliveries")} to report` : null, c.toBringBack > 0 ? `${plural(c.toBringBack, "package")} to hand over` : null].filter(Boolean).join(", ") + "."}
+        count={
+          going.length === 0
+            ? "Nothing to bring back. All clear."
+            : c.toHandBack > 0
+              ? `${plural(c.toHandBack, "package")} to hand back${c.returns > 0 ? `, ${c.returns} to bring to the warehouse` : ""}.`
+              : `${plural(c.returns, "package")} to bring to the warehouse.`
+        }
         actions={
           <Button small icon={<RefreshCw aria-hidden="true" className="size-4" />} onClick={workspace.reload}>
             Refresh
           </Button>
         }
       />
+      {over && <OrderChanged over={over} workspace={ws} />}
+      <LostAnswer className="mb-5 lg:mb-6" />
       <div className="space-y-5 lg:space-y-6">
-        <Slip labelledBy="returnableTitle">
-          <SlipHeader title="Packages you can return" titleID="returnableTitle" count={returnable.length} />
-          <SlipStrip>
-            <Note>{ws.capabilities.returns ? "The warehouse confirms each return. Until then the package stays with you and no stock changes." : RETURNS_UNAVAILABLE}</Note>
-          </SlipStrip>
+        <Slip labelledBy="goingTitle">
+          <SlipHeader title="Back to the warehouse" titleID="goingTitle" count={going.length} />
+          {(going.length > 0 || !ws.capabilities.returns) && (
+            <SlipStrip>
+              <Note>{ws.capabilities.returns ? "You stay responsible for a package until the Warehouse has checked it." : RETURNS_UNAVAILABLE}</Note>
+            </SlipStrip>
+          )}
           <DataTable
-            columns={returnColumns}
-            rows={returnable}
-            rowKey={(t) => t.id}
-            label="Packages you can return"
+            columns={goingColumns}
+            rows={going}
+            rowKey={(r) => r.id}
+            label="Packages that go back to the warehouse"
             cardsUntil="xl"
-            empty={<AllClear title="All clear">No package of yours needs to go back. Failed deliveries you hold appear here.</AllClear>}
+            empty={<AllClear title="All clear">No package of yours has to go back. A failed delivery appears here.</AllClear>}
           />
+          {notDelivered.length > 0 && (
+            <details className="group border-t border-line">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 text-label font-semibold text-teal-hover hover:bg-hover md:px-5 [&::-webkit-details-marker]:hidden">
+                <span>Hand back a package before its delivery ({notDelivered.length})</span>
+                <ChevronDown aria-hidden="true" className="size-4 text-ink-muted transition-transform duration-[140ms] group-open:rotate-180" />
+              </summary>
+              <p className="border-t border-line px-4 pt-3 text-small text-ink-muted md:px-5">Only when something is wrong with it, for example a damaged box.</p>
+              <ul className="divide-y divide-line">
+                {notDelivered.map((t) => (
+                  <li key={t.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 md:px-5">
+                    <span>
+                      <span className="block font-semibold tabular">Package {t.id}</span>
+                      <span className="block text-small text-ink-muted">Order {t.orderReference}</span>
+                    </span>
+                    <Button small onClick={() => setDialog(t)} blocked={blocked} aria-label={`Hand back package ${t.id} to the warehouse`}>
+                      Hand back
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </Slip>
 
-        <Slip labelledBy="recordsTitle">
-          <SlipHeader title="Return records" titleID="recordsTitle" count={records.length} />
+        <Slip labelledBy="finishedTitle">
+          <SlipHeader title="Finished returns" titleID="finishedTitle" count={finished.length} />
           <DataTable
-            columns={recordColumns}
-            rows={records.slice((page - 1) * PAGE, page * PAGE)}
+            columns={finishedColumns}
+            rows={finished.slice((page - 1) * PAGE, page * PAGE)}
             rowKey={(r) => r.id}
-            label="Return records"
-            minWidth="min-w-[860px]"
-            empty={<EmptyState icon={<Undo2 aria-hidden="true" className="size-7" />} title="No return reported yet.">Returns you report appear here with what the warehouse found.</EmptyState>}
+            label="Finished returns"
+            minWidth="min-w-[660px]"
+            empty={<EmptyState icon={<Undo2 aria-hidden="true" className="size-7" />} title="No finished return yet.">A package that the Warehouse has checked appears here.</EmptyState>}
           />
-          {pageCount > 1 && <Pager page={page} pageCount={pageCount} onPage={(n) => set({ page: String(n) })} label="Pages of return records" />}
+          {pageCount > 1 && <Pager page={page} pageCount={pageCount} onPage={(n) => set({ page: String(n) })} label="Pages of finished returns" />}
         </Slip>
       </div>
-      {dialog && <ReportReturnDialog task={dialog} onClose={() => setDialog(null)} />}
+      {dialog && <HandBackDialog task={dialog} onClose={() => setDialog(null)} onOver={(message) => setOver({ reference: dialog.orderReference, message })} />}
     </>
   );
 }

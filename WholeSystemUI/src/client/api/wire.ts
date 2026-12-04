@@ -2,7 +2,7 @@ import { ApiError } from "../../shared/api/http";
 import { isOrderReference } from "../lib/orderReference";
 import type {
   Checkout, ClientAccount, ClientProduct, CreatedOrder, DeliveryDefaults, DeliveryAttemptRow, Notice,
-  NoticesPage, OrderDetails, OrdersPage, OrderTracking, PaymentAttemptRow, TrackingEvent,
+  NoticesPage, OrderDeliveryDetails, OrderDetails, OrdersPage, OrderTracking, PaymentAttemptRow, TestPaymentAnswer, TrackingEvent,
 } from "./types";
 
 const MAX_ID = 9223372036854775807n;
@@ -173,6 +173,11 @@ function paymentAttempt(value: unknown): PaymentAttemptRow {
   };
 }
 
+export function deliveryDetails(value: unknown): OrderDeliveryDetails {
+  const row = record(value);
+  return { version: count(row.version), recipientName: text(row.recipientName), phone: text(row.phone), address: text(row.address) };
+}
+
 export function orderDetails(value: unknown, expectedReference: string): OrderDetails {
   const row = record(value);
   const header = orderHeader(row);
@@ -188,10 +193,7 @@ export function orderDetails(value: unknown, expectedReference: string): OrderDe
         quantity: count(entry.quantity), unitPriceHkd: amount(entry.unitPriceHkd),
       };
     }),
-    deliveryDetails: nullable(row.deliveryDetails, (detail) => {
-      const entry = record(detail);
-      return { version: count(entry.version), recipientName: text(entry.recipientName), phone: text(entry.phone), address: text(entry.address) };
-    }),
+    deliveryDetails: nullable(row.deliveryDetails, deliveryDetails),
     paymentAttempts: list(row.paymentAttempts, paymentAttempt),
     canCancel: flag(row.canCancel),
   };
@@ -222,7 +224,7 @@ export function tracking(value: unknown, expectedReference: string): OrderTracki
     orderReference: expectedReference, orderStatus: text(row.orderStatus), statusLabel: text(row.statusLabel),
     currentStatusSince: nullable(row.currentStatusSince, time), historyComplete: flag(row.historyComplete),
     progression: list(row.progression, trackingEvent), deliveryAttempts: list(row.deliveryAttempts, deliveryAttempt),
-    paymentAttempts: list(row.paymentAttempts, paymentAttempt),
+    paymentAttempts: list(row.paymentAttempts, paymentAttempt), canChangeDeliveryDetails: flag(row.canChangeDeliveryDetails),
   };
 }
 
@@ -236,8 +238,9 @@ export function checkout(value: unknown, expectedReference: string): Checkout {
   const row = record(value);
   if (row.orderReference !== expectedReference) throw invalidResponse();
   const providerCheckoutAvailable = flag(row.providerCheckoutAvailable);
+  const checkoutProvider = !providerCheckoutAvailable ? undefined : row.checkoutProvider === "TEST" ? "TEST" : "STRIPE";
   let checkoutUrl: string | undefined;
-  if (providerCheckoutAvailable) {
+  if (checkoutProvider === "STRIPE") {
     checkoutUrl = text(row.checkoutUrl);
     const url = new URL(checkoutUrl);
     if (url.protocol !== "https:" || url.hostname !== "checkout.stripe.com" || url.username || url.password) {
@@ -246,8 +249,13 @@ export function checkout(value: unknown, expectedReference: string): Checkout {
   }
   return {
     checkoutId: decimalId(row.checkoutId), orderReference: expectedReference, amountHkd: amount(row.amountHkd),
-    checkoutExpiresAt: time(row.checkoutExpiresAt), providerCheckoutAvailable, checkoutUrl,
+    checkoutExpiresAt: time(row.checkoutExpiresAt), providerCheckoutAvailable, checkoutProvider, checkoutUrl,
   };
+}
+
+export function testPayment(value: unknown): TestPaymentAnswer {
+  const row = record(value);
+  return { orderReference: reference(row.orderReference), accepted: flag(row.accepted) };
 }
 
 function notice(value: unknown): Notice {

@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRight, Check, CornerDownRight, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { formatTime } from "../lib/format";
 import { statusLook } from "../lib/status";
@@ -13,7 +13,21 @@ import type { JourneyStop } from "../api/queries";
 import { familyDot } from "./ui";
 
 const MAIN: OrderStatus[] = ["AWAITING_PAYMENT", "READY_FOR_PICKING", "PICKING", "READY_FOR_PICKUP", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"];
-const BRANCH: OrderStatus[] = ["DELIVERY_FAILED", "READY_FOR_REDELIVERY"];
+/**
+ * What leaves the main line (MASTER 19.1): a failed picking stops under "Picking", and a failed delivery travels back under the line, from
+ * "Out for delivery" to the warehouse, where the check decides between another delivery and the Admin.
+ */
+const OFF_THE_LINE: Array<{ status: OrderStatus; place: string; from: "above" | "right" }> = [
+  { status: "PICKING_FAILED", place: "col-start-3 row-start-1", from: "above" },
+  { status: "DELIVERY_FAILED", place: "col-start-6 row-start-1", from: "above" },
+  { status: "AWAITING_WAREHOUSE", place: "col-start-5 row-start-1", from: "right" },
+  { status: "READY_FOR_REDELIVERY", place: "col-start-4 row-start-1", from: "right" },
+  { status: "RETURN_DAMAGED", place: "col-start-5 row-start-2", from: "above" },
+];
+const UNDER: Partial<Record<OrderStatus, OrderStatus[]>> = {
+  PICKING: ["PICKING_FAILED"],
+  OUT_FOR_DELIVERY: ["DELIVERY_FAILED", "AWAITING_WAREHOUSE", "READY_FOR_REDELIVERY", "RETURN_DAMAGED"],
+};
 
 /** Orders stuck at a stop that wait for the Admin, and where to decide them. */
 export interface StopNeed {
@@ -64,30 +78,12 @@ function NeedLink({ need }: { need: StopNeed }) {
 }
 
 /**
- * Dashboard: every active status as a stop with its count. Stops where orders wait for the Admin carry a
- * "need you" link to the work page. Failed deliveries branch off below "Out for delivery" and go out again.
+ * Dashboard: every status as a stop with its count. Stops where orders wait for the Admin carry a "need you" link to the page where they are
+ * decided. From 768 px the way back of a failed delivery runs under the line, from right to left.
  */
 export function OrdersRoute({ counts, needs, aside }: { counts: Record<OrderStatus, number>; needs: Partial<Record<OrderStatus, StopNeed>>; aside?: ReactNode }) {
-  const branch = (
-    <ol aria-label="Failed deliveries" className="space-y-1">
-      {BRANCH.map((status, index) => (
-        <li key={status} className="flex items-start gap-2">
-          <span aria-hidden="true" className="mt-2 flex shrink-0 items-center">
-            <CornerDownRight className={cn("size-4", index === 0 ? "text-problem-dot" : "text-warehouse-dot")} />
-          </span>
-          <div className="min-w-0">
-            <StopLink status={status} count={counts[status]} className="text-left" />
-            {needs[status] && <NeedLink need={needs[status]!} />}
-            {status === "READY_FOR_REDELIVERY" && <p className="px-1.5 text-small text-ink-muted">then out for delivery again</p>}
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
-
   return (
     <div>
-      {/* From 768 px: one line of seven stops; the failed branch hangs below "Out for delivery" */}
       <div className="relative hidden md:block">
         <span aria-hidden="true" className="absolute left-[calc(100%/14)] right-[calc(100%/14)] top-[7px] h-0.5 rounded-full bg-line-strong" />
         <ol className="relative grid grid-cols-7">
@@ -102,11 +98,28 @@ export function OrdersRoute({ counts, needs, aside }: { counts: Record<OrderStat
             </li>
           ))}
         </ol>
-        <div className="grid grid-cols-7">
-          {aside && <div className="col-span-5 flex items-end pb-2 pr-6">{aside}</div>}
-          <div className="col-span-2 col-start-6">
-            <div className="ml-[25%] mt-1 border-l-2 border-problem-dot/60 py-1 pl-2">{branch}</div>
-          </div>
+        <div className="relative">
+          <ol aria-label="Orders off the line" className="grid grid-cols-7">
+            {OFF_THE_LINE.map(({ status, place, from }) => (
+              <li key={status} className={cn("relative flex flex-col items-center text-center", place)}>
+                {from === "above" && <span aria-hidden="true" className="absolute top-0 h-6 w-0.5 bg-problem-dot/60" />}
+                {from === "right" && (
+                  <>
+                    <span aria-hidden="true" className="absolute left-1/2 top-[31px] h-0.5 w-full bg-line-strong" />
+                    <span aria-hidden="true" className="absolute left-full top-6 grid h-4 w-5 -translate-x-1/2 place-items-center bg-surface text-ink-muted">
+                      <ArrowLeft className="size-4" />
+                    </span>
+                  </>
+                )}
+                <span className="mt-6 flex h-4 items-center">
+                  <Ring status={status} />
+                </span>
+                <StopLink status={status} count={counts[status]} className="mt-2" twoLines />
+                {needs[status] && <NeedLink need={needs[status]!} />}
+              </li>
+            ))}
+          </ol>
+          {aside && <div className="absolute bottom-1 left-0 w-[calc(200%/7)] pr-6">{aside}</div>}
         </div>
       </div>
 
@@ -115,18 +128,32 @@ export function OrdersRoute({ counts, needs, aside }: { counts: Record<OrderStat
         <span aria-hidden="true" className="absolute bottom-6 left-[7px] top-6 w-0.5 bg-line-strong" />
         {MAIN.map((status) => (
           <li key={status}>
-            <div className="flex items-center gap-3 py-1">
-              <Ring status={status} big={status === "DELIVERED"} />
-              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <StopLink status={status} count={counts[status]} quiet={status === "DELIVERED"} className="flex flex-1 items-baseline justify-between gap-3 [&>span:last-child]:text-[20px]" />
-                {needs[status] && <NeedLink need={needs[status]!} />}
-              </div>
-            </div>
-            {status === "OUT_FOR_DELIVERY" && <div className="ml-[7px] border-l-2 border-problem-dot/60 py-1 pl-3">{branch}</div>}
+            <PhoneStop status={status} count={counts[status]} need={needs[status]} />
+            {UNDER[status] && (
+              <ol aria-label={`Off the line after ${statusLook(status).label}`} className="ml-[7px] border-l-2 border-problem-dot/60 pl-5">
+                {UNDER[status].map((off) => (
+                  <li key={off}>
+                    <PhoneStop status={off} count={counts[off]} need={needs[off]} />
+                  </li>
+                ))}
+              </ol>
+            )}
           </li>
         ))}
       </ol>
       {aside && <div className="mt-4 md:hidden">{aside}</div>}
+    </div>
+  );
+}
+
+function PhoneStop({ status, count, need }: { status: OrderStatus; count: number; need?: StopNeed }) {
+  return (
+    <div className="flex items-center gap-3 py-1">
+      <Ring status={status} big={status === "DELIVERED"} />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <StopLink status={status} count={count} quiet={status === "DELIVERED"} className="flex flex-1 items-baseline justify-between gap-3 [&>span:last-child]:text-[20px]" />
+        {need && <NeedLink need={need} />}
+      </div>
     </div>
   );
 }

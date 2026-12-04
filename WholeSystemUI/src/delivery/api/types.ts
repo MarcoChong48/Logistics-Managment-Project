@@ -1,14 +1,11 @@
-// The answer of GET /api/delivery/workspace (DeliveryWorkspaceService.readWorkspace and DeliveryFullWorkspaceData),
-// field for field. Two differences, both for the pages' formats: times are numbers (milliseconds, the browser's own
-// time) instead of ISO strings, and a proof's `url` is a picture address the page can show directly. The live
-// adapter turns the ISO strings into numbers (migration Part 4).
+// The answer of GET /api/delivery/workspace (D2 of BACKEND_CHANGES_FOR_CODEX.md, Part 7), field for field. Two differences,
+// both for the pages' formats: times are numbers (milliseconds, the browser's own time) instead of ISO strings, and a proof's
+// `url` is a picture address the page can show directly. The live adapter turns the ISO strings into numbers.
 
-export type ListStatus = "OPEN" | "CLAIMED" | "CLOSED";
-export type CollectionOutcome = "PENDING" | "COLLECTED" | "CANNOT_COLLECT" | "RELEASED";
-export type AttemptOutcome = "IN_PROGRESS" | "DELIVERED" | "FAILED";
+/** STOPPED: an Admin changed the order during the attempt. */
+export type AttemptOutcome = "IN_PROGRESS" | "DELIVERED" | "FAILED" | "STOPPED";
 export type ProofType = "PHOTO" | "SIGNATURE";
 export type FailureReason = "CLIENT_NOT_HOME" | "WRONG_ADDRESS" | "CLIENT_REFUSED" | "UNABLE_TO_CONTACT" | "OTHER";
-export type ProblemReason = "VEHICLE_FULL" | "PACKAGING_DAMAGED" | "GOODS_DAMAGED" | "OTHER";
 export const ANSWER_LOST = "ANSWER_LOST";
 
 export interface WorkspaceUser {
@@ -26,37 +23,27 @@ export interface Capabilities {
 }
 
 export interface Stats {
-  readyLists: number;
+  toCollect: number;
   inTransit: number;
   deliveredToday: number;
+  /** Handed back, and not checked by the Warehouse yet. */
   pendingReturns: number;
   failedAttempts: number;
 }
 
-export interface ListPackage {
+/** A package at the warehouse that is assigned to the worker. */
+export interface CollectPackage {
+  /** The package ID. */
   id: string;
   qrCode: string;
   orderReference: string;
-  /** The order status. */
-  status: string;
+  status: "READY_FOR_PICKUP" | "READY_FOR_REDELIVERY";
+  /** Units in the package. */
+  itemCount: number;
   itemSummary: string;
-  collectionOutcome: CollectionOutcome;
-  cannotCollectReason: ProblemReason | null;
-  holdReason: string | null;
-}
-
-export interface PickupListView {
-  id: string;
-  qrCode: string;
-  status: ListStatus;
-  createdAt: number;
-  /** The user ID of the worker the list is assigned to. */
-  assignedTo: string | null;
-  claimedBy: string | null;
-  claimedAt: number | null;
-  /** Claimed, not closed, and no scan or problem for 30 minutes. */
-  stale: boolean;
-  packages: ListPackage[];
+  isRedelivery: boolean;
+  readyAt: number;
+  assignedAt: number;
 }
 
 export interface TaskProduct {
@@ -65,8 +52,12 @@ export interface TaskProduct {
   quantity: number;
 }
 
-/** A package in the worker's custody. The delivery details are null unless the worker is responsible for it. */
+/**
+ * A package that the worker has. The delivery details are null when an Admin moved the delivery to another worker: then the
+ * package goes back to the warehouse.
+ */
 export interface Task {
+  /** The package ID. */
   id: string;
   qrCode: string;
   orderReference: string;
@@ -78,7 +69,7 @@ export interface Task {
   products: TaskProduct[];
   attemptCount: number;
   activeAttemptId: string | null;
-  returnPending: boolean;
+  collectedAt: number;
   canStart: boolean;
   canDeliver: boolean;
   canFail: boolean;
@@ -106,19 +97,23 @@ export interface Attempt {
   proofs: Proof[];
 }
 
-export type FollowUp = "AWAITING_CLIENT_INSTRUCTION" | "AWAITING_ADMIN_APPROVAL" | "READY_FOR_REDELIVERY" | "CANCELLED" | "ON_HOLD";
+/** What a return check led to. CANCELLED: the order was cancelled, so it stays cancelled. */
+export type ReturnResult = "READY_FOR_REDELIVERY" | "RETURN_DAMAGED" | "CANCELLED";
 
 export interface ReturnRecord {
   id: string;
   packageId: string;
   orderReference: string;
   reason: string;
-  status: "AWAITING_WAREHOUSE" | "RECEIVED";
+  /** CLOSED: an Admin changed the order status, so nobody checks this return any more. */
+  status: "AWAITING_WAREHOUSE" | "RECEIVED" | "CLOSED";
+  /** The order was cancelled and the package must come back. */
+  bringBack: boolean;
   createdAt: number;
   receivedAt: number | null;
-  condition: "INTACT" | "DAMAGED" | null;
-  awaitingInstruction: boolean;
-  followUpStatus: FollowUp | null;
+  /** Null until the check, and for returns from before 2026-12-03. */
+  result: ReturnResult | null;
+  recordedByAdmin: boolean;
 }
 
 export interface Notice {
@@ -129,9 +124,10 @@ export interface Notice {
   read: boolean;
 }
 
+/** A delivery that failed at least twice, while it is in Delivery failed or Awaiting Warehouse. */
 export interface Review {
   id: string;
-  type: "STALE_CLAIM" | "REPEATED_FAILURE" | "CLIENT_REMINDER" | "FINAL_REVIEW";
+  type: "REPEATED_FAILURE";
   title: string;
   reference: string;
   createdAt: number | null;
@@ -141,7 +137,7 @@ export interface Review {
 export interface RetainedSummary {
   packageId: string;
   orderReference: string;
-  outcome: "DELIVERED" | "FAILED";
+  outcome: "DELIVERED" | "FAILED" | "STOPPED";
   eventAt: number;
   detailExpired: boolean;
 }
@@ -156,10 +152,7 @@ export interface Decision {
 
 export interface Settings {
   photoLimitBytes: number;
-  staleClaimMinutes: number;
   reviewFailureCount: number;
-  reminderDays: number;
-  finalReviewDays: number;
 }
 
 export interface StorageHealth {
@@ -181,7 +174,8 @@ export interface Workspace {
   mode: string;
   capabilities: Capabilities;
   stats: Stats;
-  pickupLists: PickupListView[];
+  /** The longest wait first. */
+  toCollect: CollectPackage[];
   tasks: Task[];
   attempts: Attempt[];
   returns: ReturnRecord[];
@@ -193,4 +187,10 @@ export interface Workspace {
   settings: Settings;
   storageHealth: StorageHealth | null;
   integrations: Integration[];
+}
+
+/** D1 */
+export interface CollectAnswer {
+  packageId: string;
+  orderReference: string;
 }

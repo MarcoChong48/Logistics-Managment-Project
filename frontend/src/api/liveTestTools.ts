@@ -1,4 +1,5 @@
 import { sendAdminMessage } from "./adminLists";
+import type { CaseStage } from "./liveCases";
 import type { AccountStatus, ProviderAnswer, RefundStatus, Role } from "./types";
 
 const TEST_TOOLS = "/api/admin/temporary-test";
@@ -46,11 +47,9 @@ export const markShortageResolved = (id: string) => run("shortage-resolved", {
   adminTemporaryResolveShortageCaseShortageCaseID: numericInput(id),
 });
 export const createPickingOrder = (worker: string) => run("picking-order", { adminTemporaryCreatePickingOrderWorkerUsername: worker });
-export const createFailedDeliveryCase = (failures: string, returned: boolean, days: string, request: "NONE" | "REDELIVER" | "CANCEL") => run("failed-delivery-case", {
+export const createFailedDeliveryCase = (failures: string, stage: CaseStage) => run("failed-delivery-case", {
   adminTemporaryCreateFailedDeliveryCaseFailureCount: numericInput(failures),
-  adminTemporaryCreateFailedDeliveryCaseIsReturned: returned,
-  adminTemporaryCreateFailedDeliveryCaseDaysSinceReturn: numericInput(days),
-  adminTemporaryCreateFailedDeliveryCaseClientRequest: request,
+  adminTemporaryCreateFailedDeliveryCaseStage: stage,
 });
 export const createHeldPackage = (worker: string, status: "SHIPPED" | "OUT_FOR_DELIVERY") => run("held-package", {
   adminTemporaryCreateHeldPackageWorkerUsername: worker,

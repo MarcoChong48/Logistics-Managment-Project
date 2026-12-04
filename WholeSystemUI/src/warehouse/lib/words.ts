@@ -1,9 +1,9 @@
 // Words of the Warehouse pages (MASTER 13 and 19.3): notification titles, activity events, the answer to each
-// scan, and the request IDs of picking changes.
+// scan, stock and return words, and the request IDs of changes.
 
 import { WORKER_NOTICE_TITLE, type WorkerNoticeType } from "../../sample/warehouseWorld";
 import { displayCode, hidePrivateValue, looksLikeProductCode } from "../../shared/lib/privacy";
-import type { PickingTask, TaskLine } from "../api/types";
+import type { BrokenReason, PickingFailureReason, PickingTask, ReturnLine, ReturnResult, StockMoveKind, TaskLine } from "../api/types";
 
 export function noticeTitle(type: string): string {
   return WORKER_NOTICE_TITLE[type as WorkerNoticeType] ?? "Notice";
@@ -20,6 +20,18 @@ export function newRequestId(): string {
 }
 
 export const unitsWord = (n: number) => (n === 1 ? "1 unit" : `${n.toLocaleString("en")} units`);
+export const MOVE_WORDS: Record<StockMoveKind, string> = { RESTOCK: "Restock", COUNT: "Count", BROKEN: "Broken items", PUT_BACK: "Put back", PICKUP: "Collected" };
+export const BROKEN_WORDS: Record<BrokenReason, string> = { BROKEN: "Broken", DAMAGED_IN_STORAGE: "Damaged in storage", EXPIRED: "Expired", MISSING: "Missing", OTHER: "Other" };
+export const FAILURE_WORDS: Record<PickingFailureReason, string> = { ITEMS_DAMAGED: "Items damaged", ITEMS_MISSING: "Items missing", OTHER: "Other" };
+export const RETURN_RESULT_TEXT: Record<ReturnResult, string> = { READY_FOR_REDELIVERY: "all items good", RETURN_DAMAGED: "items broken or missing", CANCELLED: "the order stays cancelled" };
+
+/** The counted units of a checked return: "3 good, 1 broken". */
+export function returnCounts(lines: ReturnLine[]): string {
+  const sum = (field: "goodUnits" | "brokenUnits" | "missingUnits") => lines.reduce((total, l) => total + (l[field] ?? 0), 0);
+  const counts: Array<[number, string]> = [[sum("goodUnits"), "good"], [sum("brokenUnits"), "broken"], [sum("missingUnits"), "missing"]];
+  return counts.filter(([units]) => units > 0).map(([units, word]) => `${units} ${word}`).join(", ");
+}
+
 export const itemsWord = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
 export function totals(lines: TaskLine[]) {
@@ -52,6 +64,8 @@ export function activityWord(kind: string): string {
       return "Rejected";
     case "PACKED":
       return "Packed";
+    case "PICKING_FAILED":
+      return "Picking cancelled";
     default:
       return kind;
   }

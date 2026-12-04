@@ -1,7 +1,23 @@
-import { formatClock, isoAttribute } from "../lib/format";
+import { formatClock, formatDate, isoAttribute } from "../lib/format";
+
+export interface TimelineDay {
+  day: string;
+  entries: Array<{ time: number; text: string; actor: string | null }>;
+}
+
+/** Puts rows under their days, in the order they come in. */
+export function groupByDay(rows: Array<{ time: number; text: string }>): TimelineDay[] {
+  const days: TimelineDay[] = [];
+  for (const { time, text } of rows) {
+    const day = formatDate(time);
+    if (days.at(-1)?.day !== day) days.push({ day, entries: [] });
+    days.at(-1)!.entries.push({ time, text, actor: null });
+  }
+  return days;
+}
 
 /** The order timeline, grouped by day. Each entry shows its hour and minute; datetime holds the full time. */
-export function Timeline({ days }: { days: Array<{ day: string; entries: Array<{ time: number; text: string; actor: string | null }> }> }) {
+export function Timeline({ days }: { days: TimelineDay[] }) {
   return (
     <div className="space-y-6">
       {days.map((block) => (

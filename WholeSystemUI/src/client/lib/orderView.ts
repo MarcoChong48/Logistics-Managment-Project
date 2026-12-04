@@ -1,18 +1,19 @@
-// How the Client pages put an order into words: the journey of seven steps, the "Now:" line, the tracking
-// event labels and the payment and refund words. Everything is worked out from the Client API answers only
-// (details and tracking), so it works the same on the live backend.
+// How the Client pages put an order into words: its journey of seven steps with the "Now:" line, the tracking events, the notices and the money.
+// Everything is worked out from the answers of the Client API, so it works the same on the live system. An Admin may set any order to any status,
+// also backwards (CHANGE_PLAN.md 4.3): the journey follows the status, and of several payments the newest counts.
 
 import type { JourneyStop } from "../../shared/components/Journey";
-import { LMS_LIVE } from "../../shared/liveMode";
-import { formatAge, formatTime } from "../../shared/lib/format";
-import type { AfterFailure, OrderDetails, OrderTracking, PaymentAttemptRow } from "../api/types";
+import { formatAge, formatMoney } from "../../shared/lib/format";
+import type { OrderDetails, OrderTracking, PaymentAttemptRow } from "../api/types";
 
-export const EVENT_LABEL: Record<string, string> = {
+const EVENT_LABEL: Record<string, string> = {
   ORDER_PLACED: "Order placed",
   PICKING_STARTED: "Picking started",
   PACKING_CONFIRMED: "Packed",
+  PICKING_FAILED: "Could not be prepared",
   PACKAGE_CREATED: "Package ready",
   PACKAGE_PICKED_UP: "Picked up for delivery",
+  PACKAGE_RETURN_STARTED: "Going back to the warehouse",
   PACKAGE_RETURNED_TO_WAREHOUSE: "Back at the warehouse",
   DELIVERY_ATTEMPT_STARTED: "Out for delivery",
   DELIVERY_COMPLETED: "Delivered",
@@ -20,12 +21,17 @@ export const EVENT_LABEL: Record<string, string> = {
   DELIVERY_ATTEMPT_ENDED: "Delivery attempt ended",
 };
 
-export const NOTICE_TITLE: Record<string, string> = {
+const NOTICE_TITLE: Record<string, string> = {
   PAYMENT_CONFIRMED: "Payment confirmed",
   SHIPPED: "Shipped",
   DELIVERY_FAILED: "Delivery failed",
   DELIVERED: "Delivered",
-  GENERAL: "Notice",
+  READY_FOR_REDELIVERY: "Redelivery",
+  CLIENT_ORDER_CANCELLED: "Order cancelled",
+  CLIENT_ORDER_CANCELLED_REFUND_EXISTS: "Order cancelled",
+  CLIENT_ORDER_CANCELLED_UNPAID: "Order cancelled",
+  CLIENT_ORDER_CANCELLED_RECORDED: "Order cancelled",
+  CLIENT_PAYMENT_REFUNDED: "Refund requested",
 };
 
 export const noticeTitle = (type: string) => NOTICE_TITLE[type] ?? "Notice";
@@ -43,137 +49,164 @@ export function timeLeft(deadline: number, nowMs: number): string {
   return `${formatAge(nowMs, deadline)} left`;
 }
 
-const lastOf = (tracking: OrderTracking | null, type: string) => tracking?.progression.filter((e) => e.type === type).at(-1)?.occurredAt ?? null;
+// ----- money: an order can be paid, refunded and paid again ------------------------------------------------------
 
-export function acceptedPayment(attempts: PaymentAttemptRow[]): PaymentAttemptRow | null {
-  return attempts.find((a) => a.status === "ACCEPTED") ?? null;
+/** The payment that counts: the newest accepted one that was not refunded. */
+export const countingPayment = (attempts: PaymentAttemptRow[]) => attempts.findLast((a) => a.status === "ACCEPTED" && a.refunds.length === 0) ?? null;
+
+/** CLIENT_README "Starting checkout": the items of a started payment are held for 30 minutes at most. */
+const PAYMENT_PAGE_TIME = 30 * 60_000;
+
+/** Until when the payment page of an unpaid order is open, or null when none is. */
+export function openPaymentUntil(order: OrderDetails, nowMs: number): number | null {
+  const newest = order.paymentAttempts.at(-1);
+  if (order.orderStatus !== "AWAITING_PAYMENT" || newest?.status !== "PENDING") return null;
+  const until = Math.min(newest.createdAt + PAYMENT_PAGE_TIME, order.paymentDeadline ?? Infinity);
+  return until > nowMs ? until : null;
 }
 
-const LABELS = ["Placed", "Paid", "Picking", "Packed", "Picked up", "Out for delivery", "Delivered"];
-const KEYS = ["placed", "paid", "picking", "packed", "pickedUp", "out", "delivered"];
+/** What happens to money that comes back: the newest refund, in one sentence. */
+export function refundText(attempts: PaymentAttemptRow[], payment = "Your payment"): string | null {
+  const refund = attempts.findLast((a) => a.refunds.length > 0)?.refunds.at(-1);
+  if (!refund) return null;
+  const amount = formatMoney(refund.amountHkd);
+  if (refund.status === "COMPLETED") return `${payment} of ${amount} was refunded.`;
+  if (refund.status === "FAILED") return `The refund of ${amount} failed at the payment provider. The shop tries it again.`;
+  return `${payment} of ${amount} is being refunded in full.`;
+}
 
-/** Which of the seven steps is the current one for each order status (index into LABELS). */
-const CURRENT: Record<string, number> = {
+// ----- the way of the order ----------------------------------------------------------------------------------------
+
+/** While its package is on the way back, the client can change where it goes next (contract C5). */
+export const detailsCanChange = (status: string) => status === "DELIVERY_FAILED" || status === "AWAITING_WAREHOUSE" || status === "READY_FOR_REDELIVERY";
+
+/** The order does not move forward by itself now. */
+export const isInterrupted = (status: string) => status === "PICKING_FAILED" || status === "DELIVERY_FAILED" || status === "AWAITING_WAREHOUSE" || status === "RETURN_DAMAGED";
+
+/** One line for lists, where the status badge alone does not say what happens next. */
+export function statusNote(status: string): string | null {
+  switch (status) {
+    case "PICKING_FAILED":
+    case "RETURN_DAMAGED":
+      return "Your order will be cancelled and refunded in full";
+    case "DELIVERY_FAILED":
+    case "AWAITING_WAREHOUSE":
+      return "Your package goes back to the warehouse, then out again";
+    case "READY_FOR_REDELIVERY":
+      return "Your package will be delivered again";
+    default:
+      return null;
+  }
+}
+
+const STEPS = [
+  ["placed", "Placed"],
+  ["paid", "Paid"],
+  ["picking", "Picking"],
+  ["packed", "Packed"],
+  ["pickedUp", "Picked up"],
+  ["out", "Out for delivery"],
+  ["delivered", "Delivered"],
+] as const;
+
+/** How many of the seven steps are done in each status; the next one is the current step. */
+const DONE: Record<string, number> = {
   AWAITING_PAYMENT: 1,
   READY_FOR_PICKING: 2,
   PICKING: 2,
+  PICKING_FAILED: 2,
   READY_FOR_PICKUP: 4,
   READY_FOR_REDELIVERY: 4,
   SHIPPED: 5,
   OUT_FOR_DELIVERY: 5,
   DELIVERY_FAILED: 5,
+  AWAITING_WAREHOUSE: 5,
+  RETURN_DAMAGED: 5,
   DELIVERED: 7,
 };
 
-/**
- * The journey of one order (MASTER 12.11) and its "Now:" line in client words. The step count of the
- * Overview progress line is the number of finished steps.
- */
-export function clientJourney(details: OrderDetails, tracking: OrderTracking | null, nowMs: number, after: AfterFailure | null = null): { stops: JourneyStop[]; now: string; done: number } {
-  const paid = acceptedPayment(details.paymentAttempts)?.acceptedAt ?? null;
-  const times = [
-    details.createdAt,
-    paid,
-    lastOf(tracking, "PICKING_STARTED"),
-    lastOf(tracking, "PACKING_CONFIRMED"),
-    lastOf(tracking, "PACKAGE_PICKED_UP"),
-    lastOf(tracking, "DELIVERY_ATTEMPT_STARTED"),
-    lastOf(tracking, "DELIVERY_COMPLETED"),
-  ];
-  const status = details.orderStatus;
-  const stops: JourneyStop[] = LABELS.map((label, index) => ({ key: KEYS[index], label, state: "upcoming", time: null, note: null }));
-  // The second step says "Payment" until the payment is accepted, so an unpaid order never reads "Paid".
+export const stepsDone = (status: string): number => DONE[status] ?? 0;
+
+/** How many steps a cancelled order had done. A step from before the order went back does not count. */
+function doneBeforeCancelled(times: Array<number | null>): number {
+  let last = times[0]!;
+  let reached = times[1] === null ? 0 : 1;
+  for (let i = 2; i < times.length; i += 1) {
+    const time = times[i];
+    if (time === null || time < last) break;
+    last = time;
+    reached = i;
+  }
+  return reached + 1;
+}
+
+/** The journey of one order (MASTER 12.11) and its "Now:" line in the words of the client. */
+export function clientJourney(order: OrderDetails, tracking: OrderTracking | null): { stops: JourneyStop[]; now: string } {
+  const status = order.orderStatus;
+  const lastTime = (type: string) => tracking?.progression.findLast((e) => e.type === type)?.occurredAt ?? null;
+  const newest = order.paymentAttempts.at(-1);
+  const paid = status === "CANCELLED" ? (newest?.status === "ACCEPTED" ? newest : null) : countingPayment(order.paymentAttempts);
+  const pickedUp = lastTime("PACKAGE_PICKED_UP");
+  const times = [order.createdAt, paid?.acceptedAt ?? null, lastTime("PICKING_STARTED"), lastTime("PACKING_CONFIRMED"), pickedUp, lastTime("DELIVERY_ATTEMPT_STARTED"), lastTime("DELIVERY_COMPLETED")];
+  const current = status === "CANCELLED" ? doneBeforeCancelled(times) : stepsDone(status);
+  const stops: JourneyStop[] = STEPS.map(([key, label], index) => ({ key, label, state: index < current ? "done" : "upcoming", time: index < current ? times[index] : null, note: null }));
+  // The second step says "Payment" until a payment is accepted, so an unpaid order never reads "Paid".
   if (!paid) stops[1].label = "Payment";
-  const reach = (upTo: number) => {
-    for (let i = 0; i < upTo && i < stops.length; i += 1) {
-      stops[i].state = "done";
-      stops[i].time = times[i];
-    }
-  };
-  let nowText = "";
-  const current = CURRENT[status];
+  const note = (index: number, text: string, time: number | null = null) => Object.assign(stops[index], { note: text, time });
 
   if (status === "CANCELLED") {
-    // The step where it stopped: the first step that never happened.
-    const reached = times.findIndex((t, i) => i > 0 && t === null);
-    const stopAt = reached < 0 ? 6 : reached;
-    reach(stopAt);
-    stops[stopAt].state = "ended";
-    stops[stopAt].note = "Cancelled";
-    nowText = "This order is cancelled. Nothing more happens to it.";
-    const refund = details.paymentAttempts.flatMap((a) => a.refunds).at(-1);
-    if (refund) nowText += refund.status === "COMPLETED" ? " The refund is confirmed." : refund.status === "FAILED" ? " The refund failed at the payment provider; the shop retries it." : " A full refund is requested; it shows as refunded once the payment provider confirms it.";
-    return { stops, now: nowText, done: 0 };
+    const delivered = current === stops.length;
+    const last = delivered ? current - 1 : current;
+    stops[last].state = "ended";
+    note(last, delivered ? "Cancelled after the delivery" : "Cancelled", delivered ? times[last] : null);
+    return { stops, now: ["This order is cancelled. Nothing more happens to it.", refundText(order.paymentAttempts)].filter(Boolean).join(" ") };
   }
+  if (current < stops.length) stops[current].state = isInterrupted(status) ? "problem" : "current";
 
-  reach(current);
-  if (current < stops.length) {
-    stops[current].state = status === "DELIVERY_FAILED" ? "problem" : "current";
-    stops[current].time = status === "DELIVERY_FAILED" || status === "OUT_FOR_DELIVERY" || status === "PICKING" ? times[current] : null;
-  }
+  const tries = tracking?.deliveryAttempts.length ?? 0;
+  const nextTry = tries > 0 ? `Attempt ${tries + 1}` : null;
+  // Only an order that an Admin set back was picked up before it is picked.
+  const again = pickedUp !== null ? "Your order is prepared again." : null;
+
   switch (status) {
     case "AWAITING_PAYMENT":
-      stops[1].note = "Waiting for payment";
-      nowText = details.paymentDeadline
-        ? `Waiting for your payment. Pay by ${formatTime(details.paymentDeadline)} (${timeLeft(details.paymentDeadline, nowMs)}), or the order is cancelled.`
-        : "Waiting for your payment.";
-      break;
+      note(1, "Waiting for payment");
+      return { stops, now: "Waiting for your payment." };
     case "READY_FOR_PICKING":
-      stops[2].note = "Next";
-      nowText = "Your payment is in. The warehouse picks your items next.";
-      break;
+      note(2, "Next");
+      return { stops, now: `${again ?? "Your payment is in."} The warehouse picks your items next.` };
     case "PICKING":
-      nowText = "The warehouse is picking your items.";
-      break;
+      stops[2].time = times[2];
+      return { stops, now: again ? `${again} The warehouse is picking your items.` : "The warehouse is picking your items." };
+    case "PICKING_FAILED":
+      note(2, "Could not be prepared", lastTime("PICKING_FAILED"));
+      return { stops, now: "The warehouse could not prepare your order. It will be cancelled and refunded in full." };
     case "READY_FOR_PICKUP":
-      stops[4].note = "Waiting for pickup";
-      nowText = "Your package is packed and waits to be picked up for delivery.";
-      break;
+      note(4, "Waiting for pickup");
+      return { stops, now: "Your package is packed and waits to be picked up for delivery." };
     case "READY_FOR_REDELIVERY":
-      stops[4].note = "Redelivery approved";
-      nowText = "Redelivery is approved. Your package waits to be picked up again.";
-      break;
+      note(4, "Goes out again");
+      if (nextTry) note(5, nextTry);
+      return { stops, now: "Your package is back at the warehouse. It will be delivered again." };
     case "SHIPPED":
-      stops[5].note = "Next";
-      nowText = "Your package is picked up and goes out for delivery next.";
-      break;
+      note(5, nextTry ?? "Next");
+      return { stops, now: nextTry ? "Your package is picked up again and goes out for delivery next." : "Your package is picked up and goes out for delivery next." };
     case "OUT_FOR_DELIVERY":
-      nowText = "Your package is out for delivery.";
-      break;
+      stops[5].time = times[5];
+      if (tries > 1) stops[5].note = `Attempt ${tries}`;
+      return { stops, now: "Your package is out for delivery." };
     case "DELIVERY_FAILED":
-      stops[5].note = "Delivery failed";
-      nowText = failedNow(after);
-      break;
+      note(5, "Delivery failed", lastTime("DELIVERY_FAILED"));
+      return { stops, now: "The delivery failed. Your package goes back to the warehouse, then out for delivery again." };
+    case "AWAITING_WAREHOUSE":
+      note(5, "Going back", lastTime("PACKAGE_RETURN_STARTED"));
+      return { stops, now: "Your package is going back to the warehouse. After a check there it goes out for delivery again." };
+    case "RETURN_DAMAGED":
+      note(5, "Came back damaged", lastTime("PACKAGE_RETURNED_TO_WAREHOUSE"));
+      return { stops, now: "Your returned package was damaged. The order will be cancelled and refunded in full." };
     case "DELIVERED":
-      nowText = "Your order is delivered.";
-      break;
+      return { stops, now: "Your order is delivered." };
     default:
-      nowText = "The state of this order is unavailable. Refresh the page.";
+      return { stops, now: "The state of this order is unavailable. Refresh the page." };
   }
-  return { stops, now: nowText, done: status === "DELIVERED" ? 7 : Math.max(0, current) };
-}
-
-/** The Now line of a failed delivery, from where the package is and what the client asked for. */
-function failedNow(after: AfterFailure | null): string {
-  if (!after) return "The delivery failed. See above what happens next.";
-  if (LMS_LIVE && !after.canRequest && !after.request) {
-    return after.packageBack
-      ? "The delivery failed. Your package is back at the warehouse."
-      : "The delivery failed. Your package is on its way back to the warehouse.";
-  }
-  if (!after.packageBack) return "The delivery failed. Your package is on its way back to the warehouse; once it is back, you choose what happens next.";
-  const request = after.request;
-  if (request?.status === "PENDING") {
-    const what = request.type === "REDELIVER" ? "redelivery" : "cancellation";
-    return `You asked for ${what} on ${formatTime(request.submittedAt)}. The shop reviews it next; the answer shows here and in your notifications.`;
-  }
-  if (request?.status === "REJECTED") return "Your request was not accepted. Choose again above.";
-  return "The delivery failed and your package is back at the warehouse. Choose above what happens next.";
-}
-
-/** Steps done of seven for an order list row (no tracking needed): the step index of its status. */
-export function stepsDone(status: string): number | null {
-  if (status === "CANCELLED") return null;
-  if (status === "DELIVERED") return 7;
-  return CURRENT[status] ?? null;
 }

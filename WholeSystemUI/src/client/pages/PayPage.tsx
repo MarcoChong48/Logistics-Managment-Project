@@ -1,12 +1,14 @@
-// Pay for order (form page, DESIGN_PLAN_CLIENT 4.4): the checkout box first (the action), what is paid for
+// Pay for order (form page, DESIGN_PLAN_CLIENT 4.4 and DESIGN_PLAN_CLIENT_CHANGES 4.1): the checkout box first (the action), what is paid for
 // beside it from 1024 px and under it on phones. An order that is no longer unpaid says where it stands.
 
 import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { XCircle } from "lucide-react";
-import { BackLink, ButtonLink, EmptyState, PageHeader, Slip, SlipBody, SlipHeader, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
+import { BackLink, ButtonLink, EmptyState, MessagePlace, PageHeader, Slip, SlipBody, SlipHeader, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
+import { afterClose } from "../../shared/components/ConfirmDialog";
 import { ResultCard } from "../../shared/components/ResultCard";
 import { Summary } from "../../shared/components/Summary";
+import { useToast } from "../../shared/components/Toast";
 import { handleLiveAccessError, useClientSession } from "../../shared/liveSession";
 import { useLoad } from "../../shared/lib/useLoad";
 import { now } from "../../shared/lib/clock";
@@ -14,14 +16,13 @@ import { formatMoney } from "../../shared/lib/format";
 import { notifyClientDataChanged, readClientOrder } from "../api/client";
 import type { OrderDetails } from "../api/types";
 import { orderLink } from "../lib/orderGroups";
-import { acceptedPayment, timeLeft } from "../lib/orderView";
+import { countingPayment, refundText, timeLeft } from "../lib/orderView";
 import { clearPendingCheckout, PENDING_CHECKOUT_MAX_AGE, readPendingCheckout } from "../lib/pendingCheckout";
 import { CheckoutBox } from "../components/CheckoutBox";
 import { LoadFailed, OrderNotFound, PageLoading } from "../components/PageStates";
 
 const POLL_INTERVAL = 3_000;
 const POLL_DURATION = 120_000;
-const CHECKOUT_WINDOW = 30 * 60_000;
 
 export function PayPage() {
   const reference = useParams().reference ?? "";
@@ -31,8 +32,11 @@ export function PayPage() {
 }
 
 function PayOrder({ reference, username }: { reference: string; username: string }) {
+  const toast = useToast();
   const details = useLoad(() => readClientOrder(reference), [reference]);
   const reload = details.reload;
+  // What became of a test payment: accepted, or refunded because the order had changed.
+  const [paid, setPaid] = useState<boolean | null>(null);
   const [pending, setPending] = useState(() => {
     const entry = readPendingCheckout(username);
     return entry?.orderReference === reference ? entry : null;
@@ -107,6 +111,11 @@ function PayOrder({ reference, username }: { reference: string; username: string
     };
   }, [orderStatus, pending, reference, reload, round, timedOut]);
 
+  // The payment card is gone then, so the keyboard goes on at the result.
+  useEffect(() => {
+    if (paid !== null && orderStatus !== "AWAITING_PAYMENT") document.getElementById("main")?.focus({ preventScroll: true });
+  }, [paid, orderStatus]);
+
   const back = (
     <BackLink to={orderLink(reference)} className="max-w-full [&>span]:min-w-0 [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]">
       Back to order {reference}
@@ -120,16 +129,24 @@ function PayOrder({ reference, username }: { reference: string; username: string
   if (!order) return null;
   const awaitingPayment = order.orderStatus === "AWAITING_PAYMENT";
   const deadline = order.paymentDeadline;
-  const payment = acceptedPayment(order.paymentAttempts);
-  const openAttempt = pending ? order.paymentAttempts.findLast((attempt) => attempt.status === "PENDING") : null;
+  const payment = countingPayment(order.paymentAttempts);
+  // Money that comes back: from this payment, because the order had changed meanwhile, or from an earlier one.
+  const refund = paid === false
+    ? "The order changed before your payment arrived. Your payment is refunded in full."
+    : awaitingPayment ? refundText(order.paymentAttempts, "Your earlier payment") : null;
   const paymentCheck = pending ? {
     timedOut,
-    holdUntil: openAttempt && deadline !== null ? Math.min(openAttempt.createdAt + CHECKOUT_WINDOW, deadline) : null,
     checkAgain: () => {
       setTimedOut(false);
       setRound((value) => value + 1);
     },
   } : null;
+
+  const onPaid = (accepted: boolean) => {
+    setPaid(accepted);
+    if (accepted) afterClose(() => toast.show("success", `Order ${reference} is paid.`));
+    reload();
+  };
 
   return (
     <>
@@ -139,12 +156,13 @@ function PayOrder({ reference, username }: { reference: string; username: string
         count={
           awaitingPayment && deadline !== null ? (
             <>
-              <span className="tabular">{formatMoney(order.totalAmountHkd)}</span>, pay by <TimeText time={deadline} /> ({timeLeft(deadline, now())})
+              <span className="tabular">{formatMoney(order.totalAmountHkd)}</span>, pay by <TimeText time={deadline} /> <span className="whitespace-nowrap">({timeLeft(deadline, now())})</span>
             </>
           ) : undefined
         }
       />
-      {!awaitingPayment && order.orderStatus !== "CANCELLED" && payment ? (
+      <MessagePlace message={refund ? { kind: "information", text: refund } : null} className={refund ? "mb-5 lg:mb-6" : undefined} />
+      {!awaitingPayment && order.orderStatus !== "CANCELLED" && payment && paid !== false ? (
         <ResultCard
           title={`Order ${reference} is paid`}
           facts={[
@@ -154,14 +172,14 @@ function PayOrder({ reference, username }: { reference: string; username: string
           ]}
           actions={
             <>
-              <ButtonLink level="main" to={orderLink(reference)}>
-                Open order {reference}
+              <ButtonLink level="main" to={orderLink(reference)} aria-label={`Open order ${reference}`}>
+                Open order
               </ButtonLink>
               <ButtonLink to="/client/place-order">Place another order</ButtonLink>
             </>
           }
         >
-          The payment provider confirmed your payment. Next, the warehouse picks your items.
+          {order.orderStatus === "READY_FOR_PICKING" ? "The warehouse picks your items next." : "Open the order to see where it is now."}
         </ResultCard>
       ) : !awaitingPayment || (deadline === null && !paymentCheck) ? (
         <Slip>
@@ -175,18 +193,18 @@ function PayOrder({ reference, username }: { reference: string; username: string
                 </ButtonLink>
               }
             >
-              <TextLink to={orderLink(reference)}>Open order {reference}</TextLink> to see why.
+              <TextLink to={orderLink(reference)}>Open the order</TextLink> to see why.
             </EmptyState>
           ) : (
             <SlipBody>
               <StatusBadge word={order.orderStatus} />
-              <p className="mt-2"><TextLink to={orderLink(reference)}>Open order {reference}</TextLink> to see its current status.</p>
+              <p className="mt-2"><TextLink to={orderLink(reference)}>Open the order</TextLink> to see its current status.</p>
             </SlipBody>
           )}
         </Slip>
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-2 lg:gap-6">
-          <CheckoutBox order={order} username={username} onPaid={reload} paymentCheck={paymentCheck} />
+          <CheckoutBox order={order} username={username} onChanged={reload} onPaid={onPaid} paymentCheck={paymentCheck} />
           <Slip labelledBy="payItemsTitle">
             <SlipHeader title="What you pay for" titleID="payItemsTitle" count={order.items.length} />
             <SlipBody>

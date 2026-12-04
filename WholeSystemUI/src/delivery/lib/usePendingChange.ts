@@ -114,5 +114,13 @@ export function usePendingChange(scope: string) {
   return { pending, run, retry };
 }
 
+/** The change of this worker that waits for its retry, whatever page it was made on. */
+export function useWaitingChange() {
+  useClientSession();
+  const prefix = workerPrefix();
+  const key = useSyncExternalStore(subscribe, () => [...store.keys()].find((k) => k.startsWith(prefix)) ?? prefix, () => prefix);
+  return usePendingChange(key.slice(prefix.length));
+}
+
 /** The message of a lost answer (MASTER 19.3). */
 export const lostWords = (what: string) => `The answer did not arrive, so it is not known whether ${what} was recorded. Retry it: the same change is never recorded twice.`;

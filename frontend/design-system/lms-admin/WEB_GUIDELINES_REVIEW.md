@@ -172,3 +172,30 @@ src/api/actions.ts:532 - "The file is larger than 1 MB." can break → fixed (`\
 The deliberate differences listed earlier (sentence case, fixed time and money formats, confirm buttons
 switched off until the reason is given, example placeholders without an ellipsis, two non-control focus
 targets) and the Low items kept with their reasons are unchanged.
+
+---
+
+# The changed pages (2026-12-05)
+
+The `web-design-guidelines` skill over the new and changed files in `src/`, with the rules fetched the same day. Every High and Medium finding is fixed.
+
+## src/components/ChangeStatusDialog.tsx
+- [Medium] the error of "What this changes" stood outside a live region → fixed: `MessagePlace`
+- [Medium] after an error the window still said "Working out what changes…" → fixed
+- [Low] a typed reason is lost when the window is closed (kept, as in every window)
+
+## src/components/Route.tsx
+- [Medium] the list of the statuses off the line used `display: contents`, which some browsers drop from the accessibility tree → fixed: a grid of its own
+
+## src/components/NoticeList.tsx
+- [Low] a notice that gets the focus could stand under the top bar → fixed (`scroll-margin-top`)
+
+## src/pages/OrderDetailPage.tsx
+- [Medium] after a refused status change the page behind the window showed the old state → fixed: it is read again when the window closes
+- [Medium] at 1024 px a time stuck out of the card "Order" → fixed: one column from 1024 to 1279 px
+
+## src/pages/UsersPage.tsx
+- [Low] an order reference broke at its hyphen in the Ban window → fixed (`keepCodes`)
+
+✓ pass: `DecisionBand.tsx`, `DeliveryWorkerDialog.tsx`, `StuckFacts.tsx`, `Frame.tsx`, `form.tsx`, `Timeline.tsx`, `ui.tsx`, `NotificationsPage.tsx`, `DashboardPage.tsx`,
+`DeliveryCasesPage.tsx`, `WarehouseCasesPage.tsx`, `OrdersPage.tsx`, `TestToolsPage.tsx`. The deliberate differences above are unchanged.

@@ -1,12 +1,9 @@
 // The camera scan window (MASTER 19.4): "Scan with camera" opens it; the back camera's picture shows with a square
 // guide, and a QR code read is sent to the same check as a typed code. The camera starts only when the window opens and
 // stops when it closes. Without a camera, or when the person refuses it, the window says so and offers the way back to
-// typing. The decoder is the browser's BarcodeDetector where it exists, else ZXing (@zxing/browser, the library of the
-// current Delivery pages), loaded only when the window opens.
-//
-// One code (claiming a list): the window closes after the first code. Continuous (collecting packages, after Step C):
-// the window stays open, checks one code at a time, shows each answer and the progress the page passes in, ignores the
-// same code for 2.5 seconds, and closes with "Done scanning".
+// typing. The decoder is the browser's BarcodeDetector where it exists, else ZXing (@zxing/browser), loaded only when the
+// window opens. The window stays open for the next code: it checks one at a time, shows each answer and the progress the
+// page passes in, ignores the same code for 2.5 seconds, and closes with "Done scanning".
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard } from "lucide-react";
@@ -23,30 +20,29 @@ const REPEAT_PAUSE_MS = 2500;
 
 export function CameraScanWindow({
   title = "Scan the QR code",
+  hint,
   onCode,
   onClose,
-  returnFocus,
-  continuous = false,
+  field,
   status,
 }: {
   title?: string;
-  /** Checks one code; in continuous mode the camera waits for it before it reads the next code. */
-  onCode: (code: string) => void | Promise<void>;
+  /** What to point the camera at, or that nothing is left to scan. */
+  hint: string;
+  /** Checks one code; the camera waits for it before it reads the next code. */
+  onCode: (code: string) => Promise<void>;
   onClose: () => void;
-  /** Where the keyboard goes when the window closes: the scan field, so a typed code can follow at once. */
-  returnFocus?: () => HTMLElement | null;
-  /** Keep the camera open for the next code (collecting packages). */
-  continuous?: boolean;
-  /** Continuous mode: the latest answer and the progress, shown under the picture. */
-  status?: ReactNode;
+  /** The scan field: the keyboard goes there after "Type the code instead". Any other way out leaves a phone's keyboard closed. */
+  field: () => HTMLElement | null;
+  /** The latest answer and the progress, shown under the picture. */
+  status: ReactNode;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const typing = useRef(false);
   const [state, setState] = useState<CameraState>("starting");
   const [checking, setChecking] = useState(false);
   const codeRef = useRef(onCode);
   codeRef.current = onCode;
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
 
   useEffect(() => {
     let closed = false;
@@ -55,13 +51,6 @@ export function CameraScanWindow({
     let stop = () => undefined as void;
     const found = async (code: string) => {
       if (closed || busy) return;
-      if (!continuous) {
-        closed = true;
-        stop();
-        closeRef.current();
-        void codeRef.current(code);
-        return;
-      }
       const time = Date.now();
       if (code === last.code && time - last.time < REPEAT_PAUSE_MS) return;
       last = { code, time };
@@ -130,30 +119,31 @@ export function CameraScanWindow({
       stream?.getTracks().forEach((track) => track.stop());
       if (video) video.srcObject = null;
     };
-    // The camera starts once per opening; the mode does not change while the window is open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // The camera starts once per opening.
   }, []);
 
   return (
     <Dialog
       title={title}
       onClose={onClose}
-      returnFocus={returnFocus}
+      returnFocus={() => (typing.current ? field() : null)}
       footer={
-        continuous && state !== "unavailable" ? (
-          <>
-            <Button icon={<Keyboard aria-hidden="true" className="size-4" />} onClick={onClose}>
-              Type the code instead
-            </Button>
+        <>
+          <Button
+            icon={<Keyboard aria-hidden="true" className="size-4" />}
+            onClick={() => {
+              typing.current = true;
+              onClose();
+            }}
+          >
+            Type the code instead
+          </Button>
+          {state !== "unavailable" && (
             <Button level="main" onClick={onClose}>
               Done scanning
             </Button>
-          </>
-        ) : (
-          <Button icon={<Keyboard aria-hidden="true" className="size-4" />} onClick={onClose}>
-            Type the code instead
-          </Button>
-        )
+          )}
+        </>
       }
     >
       <div className="relative overflow-hidden rounded-control bg-ink" hidden={state === "unavailable"}>
@@ -162,14 +152,12 @@ export function CameraScanWindow({
       </div>
       <div aria-live="polite">
         {state === "starting" && <p className="text-ink-muted">Starting the camera…</p>}
-        {state === "scanning" && (
-          <p>{checking ? "Checking the code…" : continuous ? "Point the camera at each package label in turn. Each code is checked as soon as it is read." : "Point the camera at the QR code. The code is checked as soon as it is read."}</p>
-        )}
+        {state === "scanning" && <p>{checking ? "Checking the code…" : hint}</p>}
         {state === "unavailable" && (
           <InlineMessage kind="information">The camera cannot be used here. Allow the camera for this site in the browser’s settings, or type the code instead.</InlineMessage>
         )}
       </div>
-      {continuous && state !== "unavailable" && (
+      {state !== "unavailable" && (
         <div aria-live="polite" aria-atomic="true">
           {status}
         </div>

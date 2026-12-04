@@ -12,6 +12,7 @@ import { formatDate } from "../../shared/lib/format";
 import { readClientAccount, saveDeliveryDefaults } from "../api/client";
 import { deliveryFieldProblem, type DeliveryField } from "../api/rules";
 import type { DeliveryDefaults } from "../api/types";
+import { useUnsavedWarning } from "../lib/useUnsavedWarning";
 import { DeliveryDetailsFields, type DeliveryErrors, type DeliveryValues } from "../components/DeliveryDetailsFields";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 
@@ -35,15 +36,7 @@ export function AccountPage() {
 
   const savedNow = account.data ? toValues(account.data.deliveryDefaults) : null;
   const dirty = Boolean(values && savedNow && (Object.keys(values) as DeliveryField[]).some((k) => values[k] !== savedNow[k]));
-  useEffect(() => {
-    if (!dirty) return;
-    const beforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [dirty]);
+  useUnsavedWarning(dirty);
 
   if (account.status === "loading" || (account.status === "ready" && values === null)) return <PageLoading title="Account settings" />;
   if (account.status === "error") return <LoadFailed title="Account settings" message={account.message} onRetry={account.reload} />;

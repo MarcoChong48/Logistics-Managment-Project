@@ -10,8 +10,10 @@ interface WireDashboard {
   adminViewDashboardLowStockProductList: { productID: number; SKU: string; name: string; lowStockThreshold: number; adminViewDashboardLowStockProductAvailableStock: number }[];
   adminViewDashboardOpenShortageCaseCount: number;
   adminViewDashboardWaitingShortageCaseCount: number;
-  adminViewDashboardPendingClientInstructionCount: number;
-  adminViewDashboardWaitingClientCaseCount: number;
+  adminViewDashboardPickingFailedCount: number;
+  adminViewDashboardReturnDamagedCount: number;
+  adminViewDashboardWaitingForDeliveryWorkerCount: number;
+  adminViewDashboardAwaitingWarehouseCount: number;
   adminViewDashboardFlaggedDeliveryCaseCount: number;
   adminViewDashboardUnresolvedRefundCount: number;
   adminViewDashboardLockedUserCount: number;
@@ -29,9 +31,15 @@ export async function loadDashboard() {
     lowStock: dto.adminViewDashboardLowStockProductList.map((product) => ({
       product, available: product.adminViewDashboardLowStockProductAvailableStock,
     })),
-    counters: { warehouse: dto.adminViewDashboardOpenShortageCaseCount, delivery: dto.adminViewDashboardPendingClientInstructionCount, refunds: dto.adminViewDashboardUnresolvedRefundCount },
+    counters: {
+      warehouse: dto.adminViewDashboardOpenShortageCaseCount,
+      pickingFailed: dto.adminViewDashboardPickingFailedCount,
+      returnDamaged: dto.adminViewDashboardReturnDamagedCount,
+      waitingForDeliveryWorker: dto.adminViewDashboardWaitingForDeliveryWorkerCount,
+      refunds: dto.adminViewDashboardUnresolvedRefundCount,
+    },
+    awaitingWarehouse: dto.adminViewDashboardAwaitingWarehouseCount,
     waitingRestock: dto.adminViewDashboardWaitingShortageCaseCount,
-    waitingForClient: dto.adminViewDashboardWaitingClientCaseCount,
     flagged: dto.adminViewDashboardFlaggedDeliveryCaseCount,
     lockedUsers: dto.adminViewDashboardLockedUserCount,
     open: dto.adminViewDashboardOpenCaseTotalCount,
@@ -39,31 +47,41 @@ export async function loadDashboard() {
   };
 }
 
-const decisionActions = {
+interface AuditRow { auditID: number; timestamp: string; adminSearchAuditLogActorUsername: string | null; oldValue: string | null }
+interface AuditPage {
+  adminSearchAuditLogTotalPageCount: number;
+  adminSearchAuditLogTotalRowCount: number;
+  adminSearchAuditLogRowList: AuditRow[];
+}
+
+/** The log actions that decide a case. A function names the case that the row decided, or null when it decided none. */
+const decisionActions: Record<string, string | ((row: AuditRow) => string | null)> = {
   SHORTAGE_WAIT_DECIDED: "Wait for restock",
   SHORTAGE_CANCEL_DECIDED: "Order cancelled after a shortage",
-  REDELIVERY_APPROVED: "Redelivery approved",
-  CANCELLATION_APPROVED: "Cancellation approved",
-  CLIENT_INSTRUCTION_REJECTED: "Client request rejected",
   REFUND_RETRIED: "Refund retried",
-} as const;
-
-interface AuditPage {
-  adminSearchAuditLogTotalRowCount: number;
-  adminSearchAuditLogRowList: { auditID: number; timestamp: string; adminSearchAuditLogActorUsername: string | null }[];
-}
+  // Only a status change of an order that waited for the Admin, not every status change.
+  ORDER_STATUS_CHANGED: ({ oldValue }) =>
+    oldValue?.includes("PICKING_FAILED") ? "Failed picking decided" : oldValue?.includes("RETURN_DAMAGED") ? "Damaged return decided" : null,
+  DELIVERY_WORKER_CHANGED: ({ oldValue }) => (oldValue ? null : "Delivery Worker assigned"),
+};
 
 async function readToday() {
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
+  const read = (action: string, page: number) =>
+    getJson<AuditPage>(apiPath("/api/admin/logs/audit", { adminSearchAuditLogFromTime: midnight.toISOString(), adminSearchAuditLogAction: action, adminSearchAuditLogPageNumber: page }));
   const pages = await Promise.all(Object.entries(decisionActions).map(async ([action, label]) => {
-    const result = await getJson<AuditPage>(apiPath("/api/admin/logs/audit", { adminSearchAuditLogFromTime: midnight.toISOString(), adminSearchAuditLogAction: action }));
-    return {
-      count: result.adminSearchAuditLogTotalRowCount,
-      rows: result.adminSearchAuditLogRowList.map((r) => ({
-        id: r.auditID, time: Date.parse(r.timestamp), actor: r.adminSearchAuditLogActorUsername, label,
-      })),
-    };
+    const result = await read(action, 1);
+    const named = (row: AuditRow) => (typeof label === "string" ? label : label(row));
+    const list = [...result.adminSearchAuditLogRowList];
+    if (typeof label !== "string") {
+      for (let page = 2; page <= result.adminSearchAuditLogTotalPageCount; page += 1) list.push(...(await read(action, page)).adminSearchAuditLogRowList);
+    }
+    const rows = list.flatMap((r) => {
+      const words = named(r);
+      return words === null ? [] : [{ id: r.auditID, time: Date.parse(r.timestamp), actor: r.adminSearchAuditLogActorUsername, label: words }];
+    });
+    return { count: typeof label === "string" ? result.adminSearchAuditLogTotalRowCount : rows.length, rows };
   }));
   return {
     count: pages.reduce((sum, page) => sum + page.count, 0),

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import {
+  Bell,
   ClipboardList,
   Clock,
   FlaskConical,
@@ -18,7 +19,7 @@ import {
   Warehouse,
   X,
 } from "lucide-react";
-import { useMenuCounters } from "../api/menuCounters";
+import { useMenuCounters, type MenuCounters } from "../api/menuCounters";
 import { CHANGE_PASSWORD_PAGE, expireSession, extendSession, logout, useLiveSession, useSessionDeadline } from "../api/session";
 import { Button, Flag, MessagePlace } from "./ui";
 import { Dialog } from "./Dialog";
@@ -30,7 +31,10 @@ interface Entry {
   to: string;
   label: string;
   icon: ReactNode;
-  counter?: "warehouse" | "delivery" | "refunds";
+  /** The work that waits on this page. Their sum is the number on the entry. */
+  counters?: Array<keyof MenuCounters>;
+  /** What the number counts, when it is not work ("3 unread"). */
+  counted?: string;
 }
 
 const ICON = "size-[18px] shrink-0";
@@ -39,9 +43,10 @@ const GROUPS: Array<{ label: string | null; entries: Entry[] }> = [
   {
     label: "Work to do",
     entries: [
-      { to: "/admin/warehouse-cases", label: "Warehouse cases", icon: <Warehouse aria-hidden="true" className={ICON} />, counter: "warehouse" },
-      { to: "/admin/delivery-cases", label: "Delivery cases", icon: <Truck aria-hidden="true" className={ICON} />, counter: "delivery" },
-      { to: "/admin/refunds", label: "Refunds", icon: <ReceiptText aria-hidden="true" className={ICON} />, counter: "refunds" },
+      { to: "/admin/warehouse-cases", label: "Warehouse cases", icon: <Warehouse aria-hidden="true" className={ICON} />, counters: ["pickingFailed", "warehouse"] },
+      { to: "/admin/delivery-cases", label: "Delivery cases", icon: <Truck aria-hidden="true" className={ICON} />, counters: ["returnDamaged", "waitingForDeliveryWorker"] },
+      { to: "/admin/refunds", label: "Refunds", icon: <ReceiptText aria-hidden="true" className={ICON} />, counters: ["refunds"] },
+      { to: "/admin/notifications", label: "Notifications", icon: <Bell aria-hidden="true" className={ICON} />, counters: ["notifications"], counted: "unread" },
     ],
   },
   {
@@ -94,13 +99,13 @@ function SideMenu({
             {group.label && <p className="px-3 pb-1.5 text-flag font-[650] text-menu-label">{group.label}</p>}
             <ul className="space-y-0.5">
               {group.entries.map((entry) => {
-                const count = entry.counter ? summary?.counters[entry.counter] ?? 0 : 0;
+                const count = entry.counters?.reduce((sum, name) => sum + (summary?.counters[name] ?? 0), 0) ?? 0;
                 return (
                   <li key={entry.to}>
                     <NavLink
                       to={entry.to}
                       onClick={onNavigate}
-                      aria-label={entry.counter && count > 0 ? `${entry.label}, ${count} waiting` : undefined}
+                      aria-label={count > 0 ? `${entry.label}, ${count} ${entry.counted ?? "waiting"}` : undefined}
                       className={({ isActive }) =>
                         cn(
                           "relative flex min-h-10 items-center gap-3 rounded-control px-3 text-body transition-colors duration-[120ms] pointer-coarse:min-h-11",
@@ -113,7 +118,7 @@ function SideMenu({
                           {isActive && <span aria-hidden="true" className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-apricot" />}
                           {entry.icon}
                           <span className="min-w-0 flex-1">{entry.label}</span>
-                          {entry.counter && count > 0 && (
+                          {count > 0 && (
                             <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-apricot px-1.5 text-small font-bold tabular text-ink">{count > 99 ? "99+" : count}</span>
                           )}
                         </>

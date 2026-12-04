@@ -77,10 +77,13 @@ export function ButtonLink({ level = "secondary", small = false, icon, className
 }
 
 export function TextLink({ className, ...rest }: LinkProps) {
+  // Links keep their line. Only the 40-character order references of the live system may break.
+  const isLongCode = typeof rest.children === "string" && rest.children.length > 20 && !rest.children.includes(" ");
   return (
     <Link
       className={cn(
-        "whitespace-nowrap font-semibold text-teal underline decoration-teal/35 underline-offset-[3px] hover:text-teal-hover hover:decoration-teal-hover",
+        isLongCode ? "inline-block min-w-[21ch] [overflow-wrap:anywhere]" : "whitespace-nowrap",
+        "font-semibold text-teal underline decoration-teal/35 underline-offset-[3px] hover:text-teal-hover hover:decoration-teal-hover",
         // on touch screens the hit area grows to 40 px whatever the line height; the negative margin keeps the line in place
         "pointer-coarse:inline-block pointer-coarse:-my-[calc((40px_-_1lh)/2)] pointer-coarse:py-[calc((40px_-_1lh)/2)]",
         className,

@@ -2,7 +2,7 @@ import { ApiError, postForm, requestJson } from "../../shared/api/http";
 import { fail, ok, type ActionResult } from "../../shared/lib/result";
 import { handleLiveAccessError, readLiveSession } from "../../shared/liveSession";
 import { FAILURE_WORDS } from "../lib/words";
-import { ANSWER_LOST, type Attempt, type Notice, type PickupListView, type Proof, type ProofType, type RetainedSummary, type ReturnRecord, type Review, type StorageHealth, type Workspace } from "./types";
+import { ANSWER_LOST, type Attempt, type CollectAnswer, type CollectPackage, type Notice, type Proof, type ProofType, type RetainedSummary, type ReturnRecord, type Review, type StorageHealth, type Task, type Workspace } from "./types";
 
 const DELIVERY_API = "/api/delivery";
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -14,8 +14,9 @@ type WithWireDates<T, K extends keyof T> = Omit<T, K> & {
 type WireProof = WithWireDates<Proof, "createdAt">;
 type WireAttempt = WithWireDates<Omit<Attempt, "proofs">, "startedAt" | "endedAt"> & { proofs: WireProof[] };
 type WireReview = WithWireDates<Review, "createdAt">;
-type WireWorkspace = Omit<Workspace, "pickupLists" | "attempts" | "returns" | "notifications" | "reviews" | "reviewQueue" | "retainedSummaries" | "storageHealth"> & {
-  pickupLists: WithWireDates<PickupListView, "createdAt" | "claimedAt">[];
+type WireWorkspace = Omit<Workspace, "toCollect" | "tasks" | "attempts" | "returns" | "notifications" | "reviews" | "reviewQueue" | "retainedSummaries" | "storageHealth"> & {
+  toCollect: WithWireDates<CollectPackage, "readyAt" | "assignedAt">[];
+  tasks: WithWireDates<Task, "collectedAt">[];
   attempts: WireAttempt[];
   returns: WithWireDates<ReturnRecord, "createdAt" | "receivedAt">[];
   notifications: WithWireDates<Notice, "createdAt">[];
@@ -25,7 +26,6 @@ type WireWorkspace = Omit<Workspace, "pickupLists" | "attempts" | "returns" | "n
   storageHealth: WithWireDates<StorageHealth, "lastCleanupAt"> | null;
 };
 
-type CollectionProblem = { packageId: string; reason: string; note: string };
 type Outcome = { outcome: "DELIVERED" | "FAILED"; reason: string | null; note: string | null; proofIds: string[] };
 
 let workspaceVersion = 0;
@@ -88,7 +88,9 @@ function toNotice(notice: WireWorkspace["notifications"][number]): Notice {
 function toWorkspace(wire: WireWorkspace): Workspace {
   return {
     ...wire,
-    pickupLists: wire.pickupLists.map((list) => ({ ...list, createdAt: Date.parse(list.createdAt), claimedAt: toOptionalTime(list.claimedAt) })),
+    // A package from before the change can wait without a start of its wait.
+    toCollect: wire.toCollect.map((parcel) => ({ ...parcel, readyAt: Date.parse(parcel.readyAt ?? parcel.assignedAt), assignedAt: Date.parse(parcel.assignedAt) })),
+    tasks: wire.tasks.map((task) => ({ ...task, collectedAt: Date.parse(task.collectedAt) })),
     attempts: wire.attempts.map((attempt) => ({
       ...attempt,
       startedAt: Date.parse(attempt.startedAt),
@@ -149,23 +151,16 @@ async function change<T = undefined>(
   }
 }
 
-const listPath = (id: string) => `${DELIVERY_API}/pickup-lists/${encodeURIComponent(id)}`;
 const packagePath = (id: string) => `${DELIVERY_API}/packages/${encodeURIComponent(id)}`;
 const post = <T = { message: string },>(path: string, body: object) =>
   (signal: AbortSignal) => requestJson<T>("POST", path, { body, signal });
 
 export const liveDelivery = {
   readWorkspace,
-  claimList: (qrCode: string, requestId: string) =>
-    change(post(`${DELIVERY_API}/pickup-lists/claim`, { qrCode, requestId })),
-  collectPackage: (id: string, packageQrCode: string, requestId: string) =>
-    change(post(`${listPath(id)}/collect`, { packageQrCode, requestId })),
-  cannotCollect: (id: string, input: CollectionProblem, requestId: string) =>
-    change(post(`${listPath(id)}/cannot-collect`, { ...input, requestId })),
-  closeList: (id: string, requestId: string) =>
-    change<{ replacementListId: string | null }>(
-      post(`${listPath(id)}/close`, { requestId }),
-      ({ replacementListId }) => ({ replacementListId }),
+  collectPackage: (code: string, requestId: string) =>
+    change<CollectAnswer>(
+      post(`${DELIVERY_API}/packages/collect`, { code, requestId }),
+      ({ packageId, orderReference }) => ({ packageId, orderReference }),
     ),
   startDelivery: (id: string, requestId: string) =>
     change<{ attemptId: string }>(

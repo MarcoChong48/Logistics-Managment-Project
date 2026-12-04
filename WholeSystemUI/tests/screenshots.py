@@ -103,6 +103,8 @@ def main():
             page.wait_for_selector("h1", state="visible")
             page.evaluate("document.fonts.ready")
             page.mouse.move(width // 2, 8)
+            # Rows that the browser draws only when they scroll into view (content-visibility) would stay empty in a full-page picture.
+            page.add_style_tag(content="* { content-visibility: visible !important; }")
             page.wait_for_timeout(200)
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             page.screenshot(path=str(out / f"{name}.png"), full_page=True)

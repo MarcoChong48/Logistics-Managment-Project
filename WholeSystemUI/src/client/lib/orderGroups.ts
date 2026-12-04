@@ -2,9 +2,7 @@ import type { OrderSummary } from "../api/types";
 
 /** The address of an order's page (the reference is encoded, as the current pages do). */
 export const orderLink = (reference: string) => `/client/orders/${encodeURIComponent(reference)}`;
-export const payLink = (reference: string) => `/client/orders/${encodeURIComponent(reference)}/pay`;
-/** The order page, scrolled to "Choose what happens next" with the keyboard on its title. */
-export const chooseLink = (reference: string) => `/client/orders/${encodeURIComponent(reference)}?step=choose`;
+export const payLink = (reference: string) => `${orderLink(reference)}/pay`;
 
 /** The groups of the segmented filter of My orders. Orders that need the client come first in each group. */
 export function orderGroups(rows: OrderSummary[]) {

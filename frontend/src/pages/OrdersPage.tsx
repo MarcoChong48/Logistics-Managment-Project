@@ -5,16 +5,16 @@ import { downloadCsv } from "../api/http";
 import { useWorkQuery } from "../api/liveWork";
 import { WorkQueryNotice } from "../components/WorkQueryNotice";
 import { useToast } from "../components/Toast";
-import { Button, CellMain, Empty, EmptyState, Flag, PageHeader, Slip, StatusBadge, TextLink, TimeText } from "../components/ui";
+import { Button, CellMain, CellSub, Empty, EmptyState, Flag, PageHeader, Slip, StatusBadge, TextLink, TimeText } from "../components/ui";
 import { DataTable, type Column } from "../components/DataTable";
 import { Pager } from "../components/Pager";
 import { SelectBox, inputClass } from "../components/form";
 import { useListParams } from "../lib/useListParams";
-import { dateTimeInputValue, formatMoney, plainWord, plural } from "../lib/format";
-import { ORDER_STATUSES } from "../lib/status";
+import { dateTimeInputValue, formatMoney, plural } from "../lib/format";
+import { ORDER_STATUSES, statusLook } from "../lib/status";
 import { cn } from "../lib/cn";
 
-const STATUS_OPTIONS = [{ value: "", label: "All statuses" }, ...ORDER_STATUSES.map((s) => ({ value: s, label: plainWord(s) }))];
+const STATUS_OPTIONS = [{ value: "", label: "All statuses" }, ...ORDER_STATUSES.map((s) => ({ value: s, label: statusLook(s).label }))];
 
 export function OrdersPage() {
   const { values, set, clear } = useListParams({ q: "", status: "", from: "", to: "", page: "1" });
@@ -45,7 +45,7 @@ export function OrdersPage() {
       cell: (r) => (
         <CellMain>
           <TextLink to={`/admin/orders/${r.order.orderID}`}>{r.order.orderReference}</TextLink>
-          {r.hasOpenCase && <Flag family="turn">Open case</Flag>}
+          {r.hasOpenCase && <Flag family="turn">Needs you</Flag>}
         </CellMain>
       ),
     },
@@ -53,8 +53,26 @@ export function OrdersPage() {
     { key: "created", title: "Created", cell: (r) => <TimeText time={r.order.createdTime} /> },
     { key: "total", title: "Total", numeric: true, cell: (r) => formatMoney(r.order.totalAmount) },
     { key: "status", title: "Order status", mobile: "aside", cell: (r) => <StatusBadge word={r.order.orderStatus} /> },
-    { key: "payment", title: "Payment", cell: (r) => (r.paymentStatus ? <StatusBadge word={r.paymentStatus} /> : <Empty />) },
-    { key: "refund", title: "Refund", cell: (r) => (r.refundStatus ? <StatusBadge word={r.refundStatus} /> : <Empty />) },
+    {
+      key: "payment",
+      title: "Payment",
+      cell: (r) => (
+        <>
+          {r.paymentStatus ? <StatusBadge word={r.paymentStatus} /> : <Empty />}
+          {r.refundStatus && <CellSub className="whitespace-nowrap">Refund {statusLook(r.refundStatus).label.toLowerCase()}</CellSub>}
+        </>
+      ),
+    },
+    {
+      key: "worker",
+      title: "Delivery Worker",
+      cell: (r) => (
+        <>
+          {r.waitsForDeliveryWorker ? "Waiting for a Delivery Worker" : (r.deliveryWorker ?? <Empty />)}
+          {r.packageID !== null && <CellSub className="whitespace-nowrap tabular">Package {r.packageID}</CellSub>}
+        </>
+      ),
+    },
   ];
 
   return (
@@ -70,9 +88,9 @@ export function OrdersPage() {
       />
       <Slip as="div">
         <div role="search" aria-label="Filter orders" className="flex flex-wrap items-end gap-2 border-b border-line px-4 py-3 md:px-5">
-          <span className="relative w-full sm:w-[260px]">
+          <span className="relative w-full sm:w-[330px]">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
-            <input type="search" name="q" autoComplete="off" spellCheck={false} aria-label="Search order or client" placeholder="Search order or client…" value={values.q} onChange={(e) => set({ q: e.target.value })} className={cn(inputClass, "pl-9")} />
+            <input type="search" name="q" autoComplete="off" spellCheck={false} aria-label="Search order, client or package ID" placeholder="Search order, client or package ID…" value={values.q} onChange={(e) => set({ q: e.target.value })} className={cn(inputClass, "pl-9")} />
           </span>
           <SelectBox aria-label="Order status" name="status" value={values.status} onChange={(v) => set({ status: v })} options={STATUS_OPTIONS} className="w-full sm:w-[210px]" />
           <span className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
@@ -97,7 +115,7 @@ export function OrdersPage() {
           columns={columns}
           rows={page.rows}
           rowKey={(r) => r.order.orderID}
-          minWidth="min-w-[860px]"
+          minWidth="min-w-[940px]"
           empty={
             <EmptyState
               icon={<ClipboardList aria-hidden="true" className="size-7" />}

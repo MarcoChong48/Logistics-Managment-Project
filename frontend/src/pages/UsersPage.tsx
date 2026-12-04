@@ -10,6 +10,7 @@ import {
   emptyProfile,
   searchRow,
   userDetailAddress,
+  packagesToCollect,
   userImpactAddress,
   usersAddress,
   type SearchUsers,
@@ -51,6 +52,7 @@ import { useListParams } from "../lib/useListParams";
 import { formatTime, plural } from "../lib/format";
 import { accountStatusLook, roleLabel } from "../lib/status";
 import { cn } from "../lib/cn";
+import { keepCodes } from "../lib/keepCodes";
 import { useFocusFirstInvalid } from "../lib/useFocusFirstInvalid";
 
 type Kind = "view" | "role" | "reset" | "ban" | "unban" | "deactivate" | "reactivate" | "unlock";
@@ -389,7 +391,7 @@ function ViewUserDialog({ detail, user: u, onClose, onSaved, returnFocus }: { de
   }
   if (impact && isDriver) {
     work.push(["Held packages", impact.adminPreviewUserImpactHeldPackageOrderReferenceList.join(", ") || String(impact.adminPreviewUserImpactHeldPackageCount)]);
-    work.push(["Open pickup lists", String(impact.adminPreviewUserImpactOpenPickupListCount)]);
+    work.push(["Packages to collect", impact.adminPreviewUserImpactWaitingPackageOrderReferenceList.join(", ") || String(impact.adminPreviewUserImpactWaitingPackageCount)]);
   }
   if (impact && u.role === "CLIENT") work.push(["Open orders", String(impact.adminPreviewUserImpactOpenClientOrderCount)]);
 
@@ -453,6 +455,17 @@ function ViewUserDialog({ detail, user: u, onClose, onSaved, returnFocus }: { de
   );
 }
 
+/** Packages that wait at the warehouse are no active work. They go to another Delivery Worker with the change (contract A17). */
+function PackagesMove({ impact }: { impact: UserImpact }) {
+  const packages = packagesToCollect(impact);
+  if (!packages) return null;
+  return (
+    <p className="rounded-control bg-sunken px-3.5 py-2.5 text-small">
+      {keepCodes(packages)} {impact.adminPreviewUserImpactWaitingPackageCount === 1 ? "moves" : "move"} to another Delivery Worker.
+    </p>
+  );
+}
+
 function ChangeRoleDialog({ user: u, meIsSuper, onClose, onDone }: { user: UserRow; meIsSuper: boolean; onClose: () => void; onDone: (message: string) => void }) {
   const { data: impact, error, loading, refresh } = useAdminRead<UserImpact>(userImpactAddress(u.userID));
   const options = roleOptions(meIsSuper, u.role).filter((o) => o.value !== "CLIENT");
@@ -478,6 +491,7 @@ function ChangeRoleDialog({ user: u, meIsSuper, onClose, onDone }: { user: UserR
       ) : impact && (
         <p className="text-small text-ink-muted">This user has no active work. After the change the user must log in again.</p>
       )}
+      {impact && !impact.adminPreviewUserImpactHasActiveWork && <PackagesMove impact={impact} />}
     </ConfirmDialog>
   );
 }
@@ -534,6 +548,7 @@ function StatusDialog({ kind, user: u, onClose, onDone }: { kind: StatusChange; 
       {loading && <p role="status" className="text-small text-ink-muted">Checking active work…</p>}
       {error && <><InlineMessage kind="error">{error}</InlineMessage><Button small onClick={refresh}>Retry</Button></>}
       {showWork && impact && <p className="rounded-control bg-waiting-bg px-3.5 py-2.5 text-small text-waiting-fg">This user still has work: {workText(impact)}.</p>}
+      {impact && <PackagesMove impact={impact} />}
       {kind === "deactivate" && u.role === "CLIENT" && openOrders > 0 && <p className="rounded-control bg-sunken px-3.5 py-2.5 text-small">This client has {plural(openOrders, "open order")}.</p>}
       <ReasonField value={reason} onChange={setReason} />
     </ConfirmDialog>

@@ -311,7 +311,7 @@ export function PlaceOrderPage() {
               <ButtonLink level="main" to={payLink(created.orderReference)}>
                 Pay {formatMoney(created.totalAmount)}
               </ButtonLink>
-              <ButtonLink to={orderLink(created.orderReference)}>Open order {created.orderReference}</ButtonLink>
+              <ButtonLink to={orderLink(created.orderReference)} aria-label={`Open order ${created.orderReference}`}>Open order</ButtonLink>
               <Button level="quiet" onClick={startOver}>
                 Place another order
               </Button>

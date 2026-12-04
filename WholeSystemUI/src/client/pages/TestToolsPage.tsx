@@ -1,5 +1,5 @@
 // Test tools of the Client (tools page, MASTER 11.6), only in test mode. Each tool does to one of your own
-// orders what another role or the payment provider would do, so every Client page state can be seen here.
+// orders what another role or the payment provider would do, so every state of the Client pages can be reached.
 // Built like AdminWebApp/src/pages/TestToolsPage.tsx: a stage list, one card per tool with "How to use".
 
 import { useRef, useState, type FormEvent } from "react";
@@ -8,12 +8,18 @@ import { db, useDbVersion } from "../../sample/store";
 import type { ActionResult } from "../../shared/lib/result";
 import { Button, Flag, InlineMessage, PageHeader, Slip } from "../../shared/components/ui";
 import { HowToUse } from "../../shared/components/HowToUse";
-import { SelectBox, SelectField, TextField } from "../../shared/components/form";
+import { SelectBox, SelectField } from "../../shared/components/form";
 import { useFocusFirstInvalid } from "../../shared/lib/useFocusFirstInvalid";
-import { packageIsBack } from "../api/testTools";
+import { ORDER_STATUSES } from "../../shared/lib/status";
 
 type Options = Array<{ value: string; label: string }>;
-type FieldSpec = { name: string; kind: "select"; label: string; options: () => Options; empty: string; help?: string } | { name: string; kind: "text"; label: string; placeholder?: string; help?: string; optional?: boolean };
+interface FieldSpec {
+  name: string;
+  label: string;
+  /** The choices, worked out from what the fields above have chosen. */
+  options: (chosen: (name: string) => string) => Options;
+  empty: string;
+}
 
 interface ToolSpec {
   id: string;
@@ -31,10 +37,11 @@ const STAGES: Record<number, string> = {
   2: "Payment",
   3: "Warehouse and delivery",
   4: "After a failed delivery",
-  5: "Refunds",
+  5: "An Admin changes the order",
+  6: "Refunds",
 };
 
-const myOrders = (statuses: string[], extra?: Parameters<typeof tools.ordersFor>[1]) => () => tools.ordersFor(statuses, extra);
+const choice = (...options: Array<[string, string]>) => () => options.map(([value, label]) => ({ value, label }));
 
 const TOOLS: ToolSpec[] = [
   {
@@ -64,7 +71,6 @@ const TOOLS: ToolSpec[] = [
     fields: [
       {
         name: "product",
-        kind: "select",
         label: "Product",
         empty: "No product has stock left.",
         options: () =>
@@ -86,7 +92,7 @@ const TOOLS: ToolSpec[] = [
       ["Changes", "The order is cancelled; items held by an open payment page are released."],
       ["See it on", "My orders (“Payment deadline passed”) and the order’s page."],
     ],
-    fields: [{ name: "order", kind: "select", label: "Order", empty: "None of your orders waits for payment.", options: myOrders(["AWAITING_PAYMENT"]) }],
+    fields: [{ name: "order", label: "Order", empty: "None of your orders waits for payment.", options: () => tools.ordersIn(["AWAITING_PAYMENT"]) }],
     button: "Let the deadline pass",
     run: (v) => tools.passDeadline(v.order),
   },
@@ -96,12 +102,25 @@ const TOOLS: ToolSpec[] = [
     title: "Move an order to its next step",
     sentence: "Does the next step of a paid order, as the Warehouse Worker or the Delivery Worker would.",
     how: [
-      ["Changes", "Ready for picking → Picking → Ready for pickup → Shipped → Out for delivery → Delivered. Shipped and Delivered send you a notification."],
+      ["Changes", "Ready for picking → Picking → Ready for pickup → Shipped → Out for delivery → Delivered. After a failed delivery: Awaiting Warehouse → Ready for redelivery → Shipped."],
       ["See it on", "The order’s journey, My orders, the Overview and Notifications."],
     ],
-    fields: [{ name: "order", kind: "select", label: "Order", empty: "None of your orders is in progress. Pay for an order first.", options: myOrders(tools.MOVABLE) }],
+    fields: [{ name: "order", label: "Order", empty: "None of your orders is in progress. Pay for an order first.", options: () => tools.ordersIn(tools.MOVABLE) }],
     button: "Move to the next step",
     run: (v) => tools.moveOrderOn(v.order),
+  },
+  {
+    id: "stopPicking",
+    stage: 3,
+    title: "Stop an order in the warehouse",
+    sentence: "An item breaks, so the Warehouse cancels the picking of the order.",
+    how: [
+      ["Changes", "The order becomes Picking failed. An Admin refunds and cancels it next."],
+      ["See it on", "The order’s page, My orders and the Overview."],
+    ],
+    fields: [{ name: "order", label: "Order", empty: "The warehouse has none of your orders.", options: () => tools.ordersIn(tools.STOPPABLE) }],
+    button: "Stop the order",
+    run: (v) => tools.stopPicking(v.order),
   },
   {
     id: "failDelivery",
@@ -109,65 +128,61 @@ const TOOLS: ToolSpec[] = [
     title: "Record a failed delivery",
     sentence: "An order that is out for delivery could not be delivered.",
     how: [
-      ["Changes", "The order becomes Delivery failed with the reason you choose; you get a notification with the standard reason."],
-      ["Next", "“Bring the package back”, then choose redelivery or cancellation on the order’s page."],
+      ["Changes", "The order becomes Delivery failed. You get a notification with the standard reason."],
+      ["See it on", "The order’s page: change where the next delivery goes."],
+      ["Next", "“Bring the package back”, or “Move an order to its next step”."],
     ],
     fields: [
-      { name: "order", kind: "select", label: "Order", empty: "None of your orders is out for delivery.", options: myOrders(["OUT_FOR_DELIVERY"]) },
-      { name: "reason", kind: "select", label: "Reason the Delivery Worker records", empty: "", options: () => tools.FAILURE_REASONS.map((r) => ({ value: r, label: r })) },
+      { name: "order", label: "Order", empty: "None of your orders is out for delivery.", options: () => tools.ordersIn(["OUT_FOR_DELIVERY"]) },
+      { name: "reason", label: "Reason the Delivery Worker records", empty: "", options: () => tools.FAILURE_REASONS.map((r) => ({ value: r, label: r })) },
     ],
     button: "Record the failed delivery",
     run: (v) => tools.failDelivery(v.order, v.reason),
   },
   {
-    id: "returnPackage",
+    id: "bringBack",
     stage: 4,
     title: "Bring the package back",
-    sentence: "The package of a failed delivery is received back at the warehouse.",
+    sentence: "The Delivery Worker hands the package back, and the Warehouse checks it.",
     how: [
-      ["Changes", "The package is back at the warehouse. Now you can change the delivery details and choose redelivery or cancellation."],
-      ["See it on", "The order’s page: “Choose what happens next”."],
-    ],
-    fields: [{ name: "order", kind: "select", label: "Order", empty: "No package of yours is on its way back.", options: myOrders(["DELIVERY_FAILED"], (o) => !packageIsBack(o)) }],
-    button: "Bring the package back",
-    run: (v) => tools.returnPackage(v.order),
-  },
-  {
-    id: "approveRequest",
-    stage: 4,
-    title: "Decide my request as an Admin",
-    sentence: "An Admin approves or rejects your redelivery or cancellation request.",
-    how: [
-      ["Changes", "Approved redelivery: Ready for redelivery, the details are locked. Approved cancellation: Cancelled, a full refund is requested. Rejected: you can choose again."],
-      ["Before", "Send a request on the order’s page."],
+      ["Changes", "Every item good: Ready for redelivery, with a notification. One item broken: Return damaged, and an Admin refunds and cancels the order next."],
+      ["See it on", "The order’s page, My orders and Notifications."],
     ],
     fields: [
-      { name: "order", kind: "select", label: "Order", empty: "None of your requests waits for review.", options: myOrders(["DELIVERY_FAILED"], (o) => db.instructions.some((i) => i.orderID === o.orderID && i.instructionStatus === "PENDING")) },
-      {
-        name: "decision",
-        kind: "select",
-        label: "Decision",
-        empty: "",
-        options: () => [
-          { value: "APPROVE", label: "Approve" },
-          { value: "REJECT", label: "Reject" },
-        ],
-      },
-      { name: "reason", kind: "text", label: "Reason for a rejection", optional: true, placeholder: "e.g. the address is outside the delivery area", help: "Needed to reject, at least 5 characters." },
+      { name: "order", label: "Order", empty: "No package of yours is on its way back.", options: () => tools.ordersIn(tools.ON_THE_WAY_BACK) },
+      { name: "found", label: "What the Warehouse finds", empty: "", options: choice(["GOOD", "Every item is good"], ["BROKEN", "One item is broken"]) },
     ],
-    button: "Decide the request",
-    run: (v) => tools.decideRequest(v.order, v.decision as "APPROVE" | "REJECT", v.reason ?? ""),
+    button: "Bring the package back",
+    run: (v) => tools.bringPackageBack(v.order, v.found as "GOOD" | "BROKEN"),
+  },
+  {
+    id: "setStatus",
+    stage: 5,
+    title: "Set an order to any status as an Admin",
+    sentence: "An Admin can set any order to any status, also backwards.",
+    how: [
+      ["Changes", "Payment, refund, stock and package follow the new status. Awaiting payment and Cancelled refund what you paid."],
+      ["See it on", "The order’s page, Pay for order, My orders and Notifications."],
+      ["While I pay", "The change happens when you press “Pay with a test card”. That payment is refunded in full."],
+    ],
+    fields: [
+      { name: "order", label: "Order", empty: "You have no orders.", options: () => tools.ordersIn(ORDER_STATUSES, true) },
+      { name: "status", label: "New status", empty: "", options: (chosen) => tools.otherStatuses(chosen("order")) },
+      { name: "when", label: "When", empty: "", options: choice(["NOW", "Now"], ["WHILE_I_PAY", "While I pay"]) },
+    ],
+    button: "Set the status",
+    run: (v) => tools.setStatus(v.order, v.status, v.when as "NOW" | "WHILE_I_PAY"),
   },
   {
     id: "confirmRefund",
-    stage: 5,
+    stage: 6,
     title: "Confirm a refund",
     sentence: "The payment provider confirms a refund that was requested.",
     how: [
       ["Changes", "The refund becomes Refunded with the time it was confirmed."],
       ["See it on", "The order’s page, “Payment and refunds”, and My orders."],
     ],
-    fields: [{ name: "refund", kind: "select", label: "Refund", empty: "None of your refunds waits for the payment provider.", options: () => tools.openRefunds() }],
+    fields: [{ name: "refund", label: "Refund", empty: "None of your refunds waits for the payment provider.", options: () => tools.openRefunds() }],
     button: "Confirm the refund",
     run: (v) => tools.confirmRefund(v.refund),
   },
@@ -182,14 +197,11 @@ function ToolCard({ spec }: { spec: ToolSpec }) {
   const titleID = `tool-${spec.id}`;
   useFocusFirstInvalid(result && !result.ok && result.field ? result : null, formRef);
 
-  const options = Object.fromEntries(spec.fields.filter((f) => f.kind === "select").map((f) => [f.name, (f as Extract<FieldSpec, { kind: "select" }>).options()]));
+  const options: Record<string, Options> = {};
   // A chosen value that is gone (the order moved on) falls back to the first one.
-  const current = (name: string) => {
-    const list = options[name];
-    if (!list) return values[name] ?? "";
-    return list.some((o) => o.value === values[name]) ? values[name] : (list[0]?.value ?? "");
-  };
-  const missing = spec.fields.find((f) => f.kind === "select" && options[f.name].length === 0) as Extract<FieldSpec, { kind: "select" }> | undefined;
+  const current = (name: string) => (options[name].some((o) => o.value === values[name]) ? values[name] : (options[name][0]?.value ?? ""));
+  for (const f of spec.fields) options[f.name] = f.options(current);
+  const missing = spec.fields.find((f) => options[f.name].length === 0);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -214,38 +226,23 @@ function ToolCard({ spec }: { spec: ToolSpec }) {
         <HowToUse lines={spec.how} />
         {spec.fields.length > 0 && (
           <div className="grid gap-4">
-            {spec.fields.map((field) => {
-              const error = result && !result.ok && result.field === field.name ? result.message : null;
-              if (field.kind === "select") {
-                const list = options[field.name];
-                if (list.length === 0) return <p key={field.name} className="rounded-control bg-sunken px-3 py-2.5 text-small text-ink-muted">{field.empty}</p>;
-                return (
-                  <SelectField
-                    key={field.name}
-                    id={`${spec.id}-${field.name}`}
-                    label={field.label}
-                    value={current(field.name)}
-                    onChange={(v) => setValues((s) => ({ ...s, [field.name]: v }))}
-                    options={list}
-                    help={field.help}
-                    error={error}
-                  />
-                );
-              }
-              return (
-                <TextField
+            {spec.fields.map((field) =>
+              options[field.name].length === 0 ? (
+                <p key={field.name} className="rounded-control bg-sunken px-3 py-2.5 text-small text-ink-muted">
+                  {field.empty}
+                </p>
+              ) : (
+                <SelectField
                   key={field.name}
                   id={`${spec.id}-${field.name}`}
                   label={field.label}
-                  optional={field.optional}
-                  value={values[field.name] ?? ""}
-                  onChange={(v) => setValues((s) => ({ ...s, [field.name]: v }))}
-                  placeholder={field.placeholder}
-                  help={field.help}
-                  error={error}
+                  value={current(field.name)}
+                  onChange={(v) => setValues((old) => ({ ...old, [field.name]: v }))}
+                  options={options[field.name]}
+                  error={result && !result.ok && result.field === field.name ? result.message : null}
                 />
-              );
-            })}
+              ),
+            )}
           </div>
         )}
         <div className="mt-auto flex flex-wrap items-center gap-3 pt-1">

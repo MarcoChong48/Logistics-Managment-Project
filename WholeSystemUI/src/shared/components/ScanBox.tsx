@@ -45,12 +45,14 @@ export interface ScanBoxProps {
   /** Why the box cannot be used now; the field and the button are blocked and this line says why. */
   blockedReason?: ReactNode;
   example?: string;
+  /** "numeric" when the typed code is a number: a phone opens its number keypad. */
+  keypad?: "text" | "numeric";
   inputRef?: Ref<HTMLInputElement>;
   /** A field id for links from a problem list. */
   id?: string;
 }
 
-export function ScanBox({ label, help, onCheck, answer, answerAction, lastScans, focusOnOpen = false, blockedReason, example = "e.g. SKU-1001", inputRef, id }: ScanBoxProps) {
+export function ScanBox({ label, help, onCheck, answer, answerAction, lastScans, focusOnOpen = false, blockedReason, example = "e.g. SKU-1001", keypad = "text", inputRef, id }: ScanBoxProps) {
   const auto = useId();
   const fieldID = id ?? `${auto}-code`;
   const helpID = `${fieldID}-help`;
@@ -139,7 +141,7 @@ export function ScanBox({ label, help, onCheck, answer, answerAction, lastScans,
               id={fieldID}
               name="scanned-code"
               type="text"
-              inputMode="text"
+              inputMode={keypad}
               enterKeyHint="go"
               autoComplete="off"
               autoCorrect="off"

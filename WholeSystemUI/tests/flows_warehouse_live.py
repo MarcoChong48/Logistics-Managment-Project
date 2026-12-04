@@ -354,7 +354,7 @@ def check_notifications_and_history(page, admin, cases):
     visit(page, "/warehouse/notifications")
     expect(page.locator("main")).to_contain_text("Task assigned to you")
     expect(page.locator("main")).to_contain_text("New")
-    notice = page.get_by_role("button", name=re.compile("^Mark notice")).first
+    notice = page.get_by_role("button", name=re.compile("^Mark as read")).first
     with page.expect_response(lambda response: response.url.endswith("/read")) as marked:
         notice.click()
     assert marked.value.ok

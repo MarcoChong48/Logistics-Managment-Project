@@ -35,7 +35,9 @@ export function Dialog({ title, onClose, children, footer, wide = false, returnF
       if (dialog.open) dialog.close();
       const target = returnRef.current?.() ?? opener;
       window.requestAnimationFrame(() => {
-        if (target && target.isConnected) target.focus();
+        if (target?.isConnected) target.focus();
+        // The control that opened the window is gone with its row or card: the keyboard stays on the page.
+        else document.getElementById("main")?.focus({ preventScroll: true });
       });
     };
     // The window opens once per mount; a new opening mounts a new window with fresh fields.

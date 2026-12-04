@@ -56,15 +56,18 @@ const STATE_WORDS: Record<JourneyStop["state"], string> = {
   ended: "ended here",
 };
 
-/** Order page: the seven stages of this order, where it is now and what went wrong on the way. */
-export function Journey({ stops, now, decide }: { stops: JourneyStop[]; now: string; decide?: { to: string; label: string } | null }) {
+/**
+ * Order page: the seven stages of this order, where it is now and what went wrong on the way.
+ * `nowFirst`: on a phone, where the steps are a column, the Now line stands above them (MASTER 19.2).
+ */
+export function Journey({ stops, now, decide, nowFirst = false }: { stops: JourneyStop[]; now: string; decide?: { to: string; label: string } | null; nowFirst?: boolean }) {
   const segment = (index: number) => {
     const next = stops[index + 1];
     const reached = stops[index].state === "done" && next && next.state !== "upcoming";
     return reached ? "bg-teal" : "bg-[repeating-linear-gradient(90deg,var(--color-line-strong)_0_6px,transparent_6px_11px)]";
   };
   return (
-    <div>
+    <div className={nowFirst ? "flex flex-col" : undefined}>
       <ol className="relative hidden md:grid" style={{ gridTemplateColumns: `repeat(${stops.length}, minmax(0, 1fr))` }}>
         {stops.map((stop, index) => (
           <li key={stop.key} className="relative flex flex-col items-center px-1 text-center">
@@ -103,7 +106,7 @@ export function Journey({ stops, now, decide }: { stops: JourneyStop[]; now: str
           </li>
         ))}
       </ol>
-      <p className="mt-5 rounded-control bg-sunken px-3.5 py-2.5 text-body">
+      <p className={cn("mt-5 rounded-control bg-sunken px-3.5 py-2.5 text-body", nowFirst && "max-md:order-first max-md:mb-5 max-md:mt-0")}>
         <span className="font-semibold">Now: </span>
         {now}
         {decide && (

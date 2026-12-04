@@ -1,6 +1,5 @@
-// Test tools of the Delivery Worker (tools page, MASTER 11.6), only in test mode. The current Delivery pages have none
-// (the Delivery demo tools live on a separate demo branch); each tool does what a Warehouse Worker, a client or an
-// Admin would do, so every Delivery page state can be seen here. Built like the Warehouse's Test tools page.
+// Test tools of the Delivery Worker (tools page, MASTER 11.6), only in test mode. Each tool does what a Warehouse Worker or an Admin
+// would do, so every Delivery page state can be seen here. Built like the Warehouse's Test tools page.
 
 import { useRef, useState, type FormEvent } from "react";
 import * as tools from "../api/testTools";
@@ -9,7 +8,7 @@ import type { ActionResult } from "../../shared/lib/result";
 import { Button, Flag, InlineMessage, PageHeader, Slip } from "../../shared/components/ui";
 import { HowToUse } from "../../shared/components/HowToUse";
 import { SelectBox, SelectField } from "../../shared/components/form";
-import { QRLabel } from "../../shared/components/QRLabel";
+import { PackageLabel } from "../../shared/components/PackageLabel";
 import { useFocusFirstInvalid } from "../../shared/lib/useFocusFirstInvalid";
 
 type Options = Array<{ value: string; label: string }>;
@@ -27,47 +26,50 @@ interface ToolSpec {
 }
 
 const STAGES: Record<number, string> = {
-  1: "Pickup lists",
+  1: "Packages to collect",
   2: "Deliveries",
-  3: "Returns and what happens next",
+  3: "Returns",
   4: "Records",
 };
 
 const TOOLS: ToolSpec[] = [
   {
-    id: "makeList",
+    id: "pack",
     stage: 1,
-    title: "Make a pickup list for me as the Warehouse",
-    sentence: "A Warehouse Worker puts a ready package on a new list, and the list is assigned to you. A paid order is packed first.",
+    title: "Pack an order for me as the Warehouse",
+    sentence: "A Warehouse Worker picks and packs a paid order, and its package is assigned to you.",
     how: [
-      ["Changes", "A new open list with one package, assigned to you. A paid order is picked and packed by wh_picker_02 first."],
-      ["See it on", "Pickup (Your pickup lists) and the Overview. The codes card below shows its QR."],
-      ["Next", "Scan or type its list code in Claim a pickup list, then collect the package on the list."],
+      ["Changes", "The order becomes Ready for pickup. Its package gets a package ID and waits on the pickup shelf."],
+      ["See it on", "Collect, the Overview and Notifications (“Package to collect”)."],
+      ["Next", "Type its package ID on Collect, or scan its label below."],
     ],
-    fields: [{ name: "source", label: "Package or order", empty: "No package is ready and no paid order waits. Pay an order on the Warehouse test tools first.", options: () => tools.listSources() }],
-    button: "Make the list",
-    run: (v) => tools.makeListForMe(v.source),
+    fields: [{ name: "order", label: "Order", empty: "No paid order waits. Pay one on the Warehouse test tools first.", options: () => tools.ordersToPack() }],
+    button: "Pack the order",
+    run: (v) => tools.packForMe(v.order),
   },
   {
-    id: "idle",
+    id: "move",
     stage: 1,
-    title: "Let 30 minutes pass on a claimed list",
-    sentence: "No package is scanned on one of your claimed lists for 31 minutes.",
+    title: "Move a package to another Delivery Worker as an Admin",
+    sentence: "A package that waits at the warehouse gets another Delivery Worker.",
     how: [
-      ["Changes", "Only the time of the list’s last scan."],
-      ["See it on", "The flag “No scan for 30 min” on Pickup and the list, and a review on the Overview and Notifications."],
+      ["Changes", "Only who collects the package. Both workers get a notification."],
+      ["See it on", "Collect and Notifications (“Package moved”, “Package to collect”)."],
     ],
-    fields: [{ name: "list", label: "Pickup list", empty: "You have no claimed list. Claim one first.", options: () => tools.myClaimedLists() }],
-    button: "Let the time pass",
-    run: (v) => tools.letListIdle(v.list),
+    fields: [
+      { name: "package", label: "Package", empty: "No package waits at the warehouse. Pack an order first.", options: () => tools.packagesToMove() },
+      { name: "worker", label: "New Delivery Worker", empty: "No Delivery Worker is active.", options: () => tools.deliveryWorkers() },
+    ],
+    button: "Move the package",
+    run: (v) => tools.movePackage(v.package, v.worker),
   },
   {
     id: "lose",
     stage: 2,
     title: "Lose the answer of my next change",
-    sentence: "Your next claim, scan, proof, outcome or return is saved, but its answer never reaches the page.",
+    sentence: "Your next scan, proof, outcome or return is saved, but its answer never reaches the page.",
     how: [
-      ["Changes", "Only the next change: it is recorded, then the page waits in vain for the answer."],
+      ["Changes", "Only the next change: it is saved, but the page gets no answer."],
       ["See it on", "The page of that change: “The answer did not arrive …” and its retry button. Other changes are blocked until then."],
       ["Next", "Retry. The saved answer comes back, and the change is recorded once."],
     ],
@@ -76,67 +78,38 @@ const TOOLS: ToolSpec[] = [
     run: () => tools.loseNextAnswer(),
   },
   {
-    id: "receive",
-    stage: 3,
-    title: "Receive a return as the Warehouse",
-    sentence: "A Warehouse Worker receives one of the returns you reported, intact or with a damaged unit.",
+    id: "status",
+    stage: 2,
+    title: "Set an order to any status as an Admin",
+    sentence: "The order then works like any other order in that status, so the next worker can carry on.",
     how: [
-      ["Changes", "The package leaves your custody. Intact units go back to the stock. A damaged unit opens a shortage case, so the package is on hold."],
-      ["See it on", "Returns (the record becomes Received, with its follow-up) and the order’s page."],
-      ["Next", "Record the client’s choice for a failed delivery."],
+      ["Changes", "The payment, the stock, the package, the attempt and the return follow the new status. A worker who loses a package gets a notification."],
+      ["See it on", "Returns, when you set an order that you have to Cancelled: you bring its package back."],
+      ["Try", "“During my next action”: open the order, press its button, and the page says that an Admin changed the order."],
     ],
     fields: [
-      { name: "return", label: "Return", empty: "No return of yours waits for the warehouse. Report one first.", options: () => tools.myWaitingReturns() },
-      { name: "condition", label: "Condition", empty: "", options: () => [{ value: "INTACT", label: "Intact" }, { value: "DAMAGED", label: "One unit damaged" }] },
+      { name: "order", label: "Order", empty: "You have no order.", options: () => tools.myOrders() },
+      { name: "status", label: "New status", empty: "", options: () => tools.statuses() },
+      { name: "when", label: "When", empty: "", options: () => [{ value: "NOW", label: "Now" }, { value: "NEXT_ACTION", label: "During my next action" }] },
     ],
-    button: "Receive the return",
-    run: (v) => tools.receiveReturn(v.return, v.condition as "INTACT"),
+    button: "Set the status",
+    run: (v) => tools.setStatus(v.order, v.status, v.when as "NOW"),
   },
   {
-    id: "choice",
+    id: "check",
     stage: 3,
-    title: "Record the client’s choice",
-    sentence: "The client of a returned failed delivery asks for redelivery or cancellation.",
+    title: "Check a return as the Warehouse",
+    sentence: "A Warehouse Worker counts a package that you handed back.",
     how: [
-      ["Changes", "A request that waits for an Admin."],
-      ["See it on", "Returns: the follow-up becomes “Waiting for Admin”."],
+      ["Changes", "The package is no longer with you. All good: the order is ready for redelivery, and somebody collects it again. One unit broken: an Admin refunds and cancels the order."],
+      ["See it on", "Returns (Finished returns, with the result) and the order’s page."],
     ],
     fields: [
-      { name: "order", label: "Order", empty: "No returned failed delivery of yours waits for the client.", options: () => tools.waitingForClient() },
-      { name: "choice", label: "Choice", empty: "", options: () => [{ value: "REDELIVER", label: "Redelivery" }, { value: "CANCEL", label: "Cancellation" }] },
+      { name: "return", label: "Package", empty: "No package of yours waits for its check. Hand one back first.", options: () => tools.myWaitingReturns() },
+      { name: "found", label: "Contents", empty: "", options: () => [{ value: "GOOD", label: "All good" }, { value: "BROKEN", label: "One unit broken" }] },
     ],
-    button: "Record the choice",
-    run: (v) => tools.recordClientChoice(v.order, v.choice as "REDELIVER"),
-  },
-  {
-    id: "approve",
-    stage: 3,
-    title: "Approve a request as an Admin",
-    sentence: "An Admin approves the client’s request: the package can be collected again, or the order is cancelled and refunded.",
-    how: [
-      ["Changes", "Redelivery: the order becomes Ready for redelivery. Cancellation: the order is cancelled and a full refund is requested."],
-      ["See it on", "Returns: the follow-up becomes “Ready for redelivery” or “Cancelled”."],
-      ["Next", "Make a pickup list of the redelivery package for yourself."],
-    ],
-    fields: [{ name: "order", label: "Order", empty: "No request of a client of yours waits for an Admin.", options: () => tools.waitingForAdmin() }],
-    button: "Approve the request",
-    run: (v) => tools.approveRequest(v.order),
-  },
-  {
-    id: "days",
-    stage: 3,
-    title: "Let days pass on a return",
-    sentence: "Three or seven days pass after the warehouse received one of your returns.",
-    how: [
-      ["Changes", "Only the time of the receipt."],
-      ["See it on", "If the client has not chosen yet: the flag “Reminder due” or “Final review” on Returns, and a review on Notifications."],
-    ],
-    fields: [
-      { name: "return", label: "Return", empty: "No returned failed delivery of yours waits.", options: () => tools.myReceivedReturns() },
-      { name: "days", label: "Days", empty: "", options: () => [{ value: "3", label: "3 days" }, { value: "7", label: "7 days" }] },
-    ],
-    button: "Let the days pass",
-    run: (v) => tools.letDaysPass(v.return, Number(v.days) as 3),
+    button: "Check the return",
+    run: (v) => tools.checkMyReturn(v.return, v.found as "GOOD"),
   },
   {
     id: "retention",
@@ -249,59 +222,39 @@ function ToolCard({ spec }: { spec: ToolSpec }) {
   );
 }
 
-/** The codes printed on the labels of the worker's open lists, for a tester without the paper labels. */
-function CodesCard() {
+/** The labels on the worker's boxes, for a tester without the paper labels. */
+function LabelsCard() {
   useDbVersion();
   const [shown, setShown] = useState(false);
-  const lists = tools.myListCodes();
+  const labels = tools.myLabels();
   return (
-    <Slip labelledBy="codesTitle" className="flex flex-col">
+    <Slip labelledBy="labelsTitle" className="flex flex-col lg:col-span-2">
       <div className="flex flex-col gap-4 px-4 py-4 md:px-5">
         <div>
-          <h3 id="codesTitle" className="text-card-title font-[650]">
-            Show the codes on my pickup lists
+          <h3 id="labelsTitle" className="text-card-title font-[650]">
+            Show the labels of my packages
           </h3>
-          <p className="mt-1 text-ink-muted">The list QR and the package codes of your open and claimed lists, as their paper labels would show them.</p>
+          <p className="mt-1 text-ink-muted">The labels on the boxes that wait for you at the warehouse.</p>
         </div>
         <HowToUse
           lines={[
-            ["Changes", "Nothing: it only shows the codes."],
-            ["Use it", "Scan a QR with another phone’s camera, or type a code into the scan boxes of Pickup and of a pickup list."],
+            ["Changes", "Nothing: it only shows the labels."],
+            ["Use it", "Scan a QR with the camera of another phone, or type its package ID on Collect."],
           ]}
         />
         <div>
           <Button onClick={() => setShown((s) => !s)} aria-expanded={shown}>
-            {shown ? "Hide the codes" : "Show the codes"}
+            {shown ? "Hide the labels" : "Show the labels"}
           </Button>
         </div>
         {shown &&
-          (lists.length === 0 ? (
-            <p className="rounded-control bg-sunken px-3 py-2.5 text-small text-ink-muted">You have no open or claimed list.</p>
+          (labels.length === 0 ? (
+            <p className="rounded-control bg-sunken px-3 py-2.5 text-small text-ink-muted">No package waits for you at the warehouse.</p>
           ) : (
-            <ul className="grid gap-5">
-              {lists.map((list) => (
-                <li key={list.pickupListID} className="grid gap-3 border-t border-line pt-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
-                  <QRLabel payload={list.listCode} title={`Pickup list ${list.pickupListID}`} caption={list.status === "OPEN" ? "Assigned to you" : "Claimed"} size="small" />
-                  <div className="min-w-0">
-                    <p className="text-label font-semibold">List code</p>
-                    <p translate="no" className="font-mono text-[14px] [overflow-wrap:anywhere]">
-                      {list.listCode}
-                    </p>
-                    <p className="mt-3 text-label font-semibold">Packages</p>
-                    <ul className="mt-0.5 space-y-0.5">
-                      {list.packages.map((p) => (
-                        <li key={p.packageCode} className="flex flex-wrap gap-x-2">
-                          <span translate="no" className="font-mono text-[14px]">
-                            {p.packageCode}
-                          </span>
-                          <span className="text-small text-ink-muted">
-                            order {p.orderReference}
-                            {p.waiting ? ", waits for collection" : ""}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+            <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+              {labels.map((label) => (
+                <li key={label.packageID}>
+                  <PackageLabel {...label} />
                 </li>
               ))}
             </ul>
@@ -332,7 +285,7 @@ export function TestToolsPage() {
             <Flag family="waiting">Test mode</Flag>
           </>
         }
-        count="These tools exist only in test mode. Each one does what a Warehouse Worker, a client or an Admin would do, so you can see the result on the Delivery page it names."
+        count="These tools exist only in test mode. Each one does what a Warehouse Worker or an Admin would do, so you can see the result on the Delivery page it names."
       />
       <div className="xl:grid xl:grid-cols-[220px_minmax(0,1fr)] xl:gap-8">
         <div className="mb-5 xl:hidden">
@@ -371,7 +324,7 @@ export function TestToolsPage() {
                 {TOOLS.filter((t) => t.stage === stage).map((spec) => (
                   <ToolCard key={spec.id} spec={spec} />
                 ))}
-                {stage === 1 && <CodesCard />}
+                {stage === 1 && <LabelsCard />}
               </div>
             </section>
           ))}

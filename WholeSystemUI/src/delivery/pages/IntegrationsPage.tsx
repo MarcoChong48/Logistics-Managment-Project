@@ -81,9 +81,7 @@ export function IntegrationsPage() {
                   columns={2}
                   facts={[
                     ["Largest proof picture", `${Math.round(s.photoLimitBytes / 1_048_576)} MB`],
-                    ["Review of a list without a scan", `After ${s.staleClaimMinutes} min`],
                     ["Review of repeated failures", `From ${s.reviewFailureCount} failed attempts`],
-                    ["Client reminder and final review", `${s.reminderDays} and ${s.finalReviewDays} days after a return`],
                   ]}
                 />
               </SlipBody>

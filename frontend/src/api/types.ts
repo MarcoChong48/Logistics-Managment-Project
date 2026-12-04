@@ -49,11 +49,14 @@ export type OrderStatus =
   | "AWAITING_PAYMENT"
   | "READY_FOR_PICKING"
   | "PICKING"
+  | "PICKING_FAILED"
   | "READY_FOR_PICKUP"
   | "SHIPPED"
   | "OUT_FOR_DELIVERY"
   | "DELIVERY_FAILED"
+  | "AWAITING_WAREHOUSE"
   | "READY_FOR_REDELIVERY"
+  | "RETURN_DAMAGED"
   | "DELIVERED"
   | "CANCELLED";
 
@@ -262,4 +265,6 @@ export interface ActionResult<T = undefined> {
   data?: T;
   /** Set when the problem belongs to one field of a form. */
   field?: string;
+  /** The server's error code of a refusal. */
+  code?: string;
 }

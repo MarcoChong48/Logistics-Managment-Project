@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { ApiError, sendJson } from "./http";
+import { plainWord } from "../lib/format";
 import type { ActionResult } from "./types";
+
+/** A stored reason (CLIENT_NOT_HOME) in plain words. A reason that somebody typed stays as it is. */
+export const reasonWords = (reason: string | null): string =>
+  !reason ? "Other" : reason === "UNABLE_TO_CONTACT" ? "Unable to contact client" : /^[A-Z]+(_[A-Z]+)*$/.test(reason) ? plainWord(reason) : reason;
 
 export const apiTime = (value?: string | null): number | null => value ? Date.parse(value) : null;
 
@@ -50,11 +55,10 @@ export async function workAction<Dto, Data>(
   try {
     return read(await sendJson<Dto>("POST", path, body));
   } catch (error) {
-    const conflict = error instanceof ApiError && error.code === "ADMIN_CLIENT_INSTRUCTION_STATE_CONFLICT";
     return {
       ok: false,
       message: error instanceof Error ? error.message : "The server could not be reached.",
-      field: conflict ? "conflict" : undefined,
+      code: error instanceof ApiError ? error.code : undefined,
     };
   }
 }

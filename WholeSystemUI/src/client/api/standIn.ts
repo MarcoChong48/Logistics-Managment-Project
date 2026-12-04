@@ -3,16 +3,18 @@
 // com/lms/backend/client/). The Client API chooses these fixtures for the stand-in build.
 
 import { commit, db, nextID, respond } from "../../sample/store";
-import type { ClientInstruction, NotificationType, Order, Payment, Product, Refund, User } from "../../sample/types";
+import type { NotificationType, Order, Payment, Product, Refund, User } from "../../sample/types";
 import { CHECKOUT_WINDOW, failureCode, failureMessage, noticeMessage, PAYMENT_WINDOW } from "../../sample/clientWorld";
+import { packageOf } from "../../sample/fulfilment";
 import { request } from "../../shared/auth";
 import { restartSessionTimer } from "../../shared/session";
 import { now } from "../../shared/lib/clock";
 import { formatClock, formatMoney } from "../../shared/lib/format";
 import { fail, ok, type ActionResult } from "../../shared/lib/result";
+import { detailsCanChange } from "../lib/orderView";
+import { afterFailureOf } from "./afterFailure";
 import { cleanText, deliveryFieldProblem, FIELD_LABEL, MAX_ORDER_TOTAL, type DeliveryField } from "./rules";
 import type {
-  AfterFailure,
   Checkout,
   ClientAccount,
   ClientProduct,
@@ -20,12 +22,15 @@ import type {
   CreatedOrder,
   CreateOrderPayload,
   DeliveryDefaults,
+  DeliveryDetailsInput,
   NoticesPage,
+  OrderDeliveryDetails,
   OrderDetails,
   OrdersPage,
   OrderSummary,
   OrderTracking,
   PaymentAttemptRow,
+  TestPaymentAnswer,
   TrackingEvent,
 } from "./types";
 
@@ -59,11 +64,10 @@ export const availableOf = (p: Product) => Math.max(0, p.physicalStock - p.reser
 const paymentsOf = (o: Order) => db.payments.filter((p) => p.orderID === o.orderID).sort((a, b) => a.createdTime - b.createdTime || a.paymentID - b.paymentID);
 const refundsOf = (o: Order) => db.refunds.filter((r) => r.orderID === o.orderID);
 const itemsOf = (o: Order) => db.orderItems.filter((i) => i.orderID === o.orderID);
-const taskOf = (o: Order) => db.pickingTasks.find((t) => t.orderID === o.orderID && t.taskStatus !== "CANCELLED") ?? db.pickingTasks.find((t) => t.orderID === o.orderID) ?? null;
-const packageOf = (o: Order) => db.packages.find((p) => p.orderID === o.orderID) ?? null;
+// A cancelled task counts only for a cancelled order: when an Admin sets an order back, its picking starts anew.
+const taskOf = (o: Order) => db.pickingTasks.filter((t) => t.orderID === o.orderID && (t.taskStatus !== "CANCELLED" || o.orderStatus === "CANCELLED")).at(-1) ?? null;
 const attemptsOf = (o: Order) => db.attempts.filter((a) => a.orderID === o.orderID).sort((a, b) => a.startedTime - b.startedTime);
-const instructionsOf = (o: Order) => db.instructions.filter((i) => i.orderID === o.orderID).sort((a, b) => a.submittedTime - b.submittedTime);
-const userName = (o: Order) => db.users.find((u) => u.userID === o.clientUserID)?.username ?? "unknown";
+const newestDetails = (o: Order) => db.deliveryDetails.filter((d) => d.orderID === o.orderID).sort((a, b) => b.version - a.version)[0] ?? null;
 
 // ----- shared changes (also used by the test tools) -----------------------------------------------------
 
@@ -84,7 +88,7 @@ export function addNotice(o: Order, type: NotificationType, failure: string | nu
 }
 
 /** Gives back the items a checkout held (a checkout that ended unpaid, or an order that was cancelled). */
-export function releaseHolds(payment: Payment) {
+function releaseHolds(payment: Payment) {
   for (const hold of payment.holds ?? []) {
     if (hold.released) continue;
     const product = productByID(hold.productID);
@@ -94,7 +98,7 @@ export function releaseHolds(payment: Payment) {
 }
 
 /** A full refund request of a payment (REQUESTED until the payment provider confirms it). */
-export function requestRefund(o: Order, payment: Payment, by: string): Refund {
+function requestRefund(o: Order, payment: Payment, by: string): Refund {
   const refund: Refund = {
     refundID: nextID("refund"),
     paymentID: payment.paymentID,
@@ -119,7 +123,7 @@ export function requestRefund(o: Order, payment: Payment, by: string): Refund {
  * unpaid is closed (the provider confirms it) and its items are released; an order still unpaid at its
  * deadline is cancelled (ClientOrderExpiryJob). Returns true when it changed something.
  */
-export function sweep(): boolean {
+function sweep(): boolean {
   const time = now();
   let changed = false;
   for (const payment of db.payments) {
@@ -153,47 +157,7 @@ export function expireOrder(o: Order) {
 
 // ----- derived states ---------------------------------------------------------------------------------
 
-const latestFailure = (o: Order) => attemptsOf(o).filter((a) => a.outcome === "FAILED" && a.endedTime !== null).at(-1) ?? null;
-
-/** Where an order stands after a failed delivery (the rules of PROJECT_DETAILS 4.5 and 10.1). */
-function afterFailureOf(o: Order): AfterFailure | null {
-  if (o.orderStatus !== "DELIVERY_FAILED" && o.orderStatus !== "READY_FOR_REDELIVERY") return null;
-  const failed = latestFailure(o);
-  if (!failed) return null;
-  const pkg = packageOf(o);
-  const packageBack = Boolean(pkg && pkg.location === "WAREHOUSE" && pkg.returnedTime !== null && pkg.returnedTime >= failed.endedTime!);
-  const latest = instructionsOf(o).filter((i) => i.submittedTime >= failed.endedTime!).at(-1) ?? null;
-  const pending = latest?.instructionStatus === "PENDING";
-  const approved = latest?.instructionStatus === "APPROVED";
-  const open = o.orderStatus === "DELIVERY_FAILED";
-  const canRequest = open && packageBack && !pending;
-  return {
-    failedAt: failed.endedTime!,
-    failureReason: failureMessage(failureCode(failed.reason)),
-    attemptCount: attemptsOf(o).filter((a) => a.outcome === "FAILED").length,
-    packageBack,
-    returnedAt: packageBack ? pkg!.returnedTime : null,
-    request: latest
-      ? {
-          type: latest.instructionType,
-          status: latest.instructionStatus,
-          submittedAt: latest.submittedTime,
-          decidedAt: latest.decidedTime,
-          recordedByAdmin: latest.source === "ADMIN_MANUAL",
-          note: latest.instructionStatus === "REJECTED" ? latest.note : null,
-        }
-      : null,
-    canChangeDetails: open && packageBack && !approved,
-    canRequest,
-    blockedReason: !open ? null : !packageBack ? "The package is not back at the warehouse yet." : pending ? "Your request waits for review. You can send another one after it is decided." : null,
-  };
-}
-
-function clientStepOf(o: Order): ClientStep {
-  if (o.orderStatus === "AWAITING_PAYMENT" && (o.paymentDeadline ?? 0) > now()) return "PAY";
-  const after = afterFailureOf(o);
-  return after?.canRequest ? "CHOOSE" : null;
-}
+const clientStepOf = (o: Order): ClientStep => (o.orderStatus === "AWAITING_PAYMENT" && (o.paymentDeadline ?? 0) > now() ? "PAY" : null);
 
 function refundNote(o: Order): string | null {
   const refunds = refundsOf(o).sort((a, b) => a.createdTime - b.createdTime);
@@ -212,20 +176,8 @@ function refundNote(o: Order): string | null {
 }
 
 function stepNoteOf(o: Order): string | null {
-  const after = afterFailureOf(o);
-  if (o.orderStatus === "DELIVERY_FAILED" && after) {
-    if (!after.packageBack) return "Coming back to the warehouse";
-    if (after.request?.status === "PENDING") return after.request.type === "REDELIVER" ? "Redelivery requested, waiting for review" : "Cancellation requested, waiting for review";
-    if (after.request?.status === "REJECTED") return "Request rejected, choose again";
-    return "Back at the warehouse, choose what happens";
-  }
-  if (o.orderStatus === "READY_FOR_REDELIVERY") return "Redelivery approved";
-  if (o.orderStatus === "CANCELLED") {
-    const refund = refundNote(o);
-    if (refund) return refund;
-    if (db.events.some((e) => e.orderID === o.orderID && e.text === "Payment deadline passed. Order cancelled.")) return "Payment deadline passed";
-  }
-  return null;
+  if (o.orderStatus !== "CANCELLED") return null;
+  return refundNote(o) ?? (db.events.some((e) => e.orderID === o.orderID && e.text === "Payment deadline passed. Order cancelled.") ? "Payment deadline passed" : null);
 }
 
 function canCancelOf(o: Order): boolean {
@@ -474,7 +426,7 @@ export function readClientOrder(reference: string): Promise<ActionResult<OrderDe
     sweep();
     const o = orderByReference(reference, g.user);
     if (!o) return fail(NOT_FOUND, { status: 404, code: "CLIENT_ORDER_NOT_FOUND" });
-    const detail = db.deliveryDetails.filter((d) => d.orderID === o.orderID).sort((a, b) => b.version - a.version)[0] ?? null;
+    const detail = newestDetails(o);
     return ok("", {
       orderReference: o.orderReference,
       createdAt: o.createdTime,
@@ -492,69 +444,71 @@ export function readClientOrder(reference: string): Promise<ActionResult<OrderDe
   });
 }
 
-/** GET /api/client/orders/{orderReference}/tracking */
-export function readClientOrderTracking(reference: string): Promise<ActionResult<OrderTracking>> {
+function trackingOf(o: Order): OrderTracking {
+  const events: TrackingEvent[] = [];
+  const add = (type: string, occurredAt: number | null | undefined, attemptNumber: number | null = null, cycleNumber: number | null = null) => {
+    if (occurredAt) events.push({ type, occurredAt, attemptNumber, cycleNumber });
+  };
+  const task = taskOf(o);
+  add("ORDER_PLACED", o.createdTime);
+  add("PICKING_STARTED", task?.startedTime);
+  add("PACKING_CONFIRMED", task?.packedTime);
+  add("PICKING_FAILED", task?.failure?.failedTime);
+  if (packageOf(db, o)) add("PACKAGE_CREATED", task?.packedTime);
+  const pickups: number[] = [];
+  for (const e of db.events.filter((x) => x.orderID === o.orderID)) {
+    if (e.text === "Package event: Picked up.") {
+      pickups.push(e.time);
+      add("PACKAGE_PICKED_UP", e.time, null, pickups.length);
+    }
+    if (e.text === "Package event: Return requested.") add("PACKAGE_RETURN_STARTED", e.time);
+    if (e.text === "Package event: Return received.") add("PACKAGE_RETURNED_TO_WAREHOUSE", e.time);
+  }
+  const deliveryAttempts = attemptsOf(o).map((a, index) => {
+    const attemptNumber = index + 1;
+    const cycleNumber = pickups.filter((time) => time <= a.startedTime).length || null;
+    const outcome = a.outcome === null ? "IN_PROGRESS" : a.outcome === "STOPPED" ? "UNKNOWN" : a.outcome;
+    add("DELIVERY_ATTEMPT_STARTED", a.startedTime, attemptNumber, cycleNumber);
+    add(outcome === "DELIVERED" ? "DELIVERY_COMPLETED" : outcome === "FAILED" ? "DELIVERY_FAILED" : "DELIVERY_ATTEMPT_ENDED", a.endedTime, attemptNumber, cycleNumber);
+    return {
+      attemptNumber,
+      cycleNumber,
+      deliveryAddressVersion: db.deliveryDetails.filter((d) => d.orderID === o.orderID && d.createdTime <= a.startedTime).reduce((max, d) => Math.max(max, d.version), 1),
+      startedAt: a.startedTime,
+      endedAt: a.endedTime,
+      outcome,
+      failureReason: outcome === "FAILED" ? failureMessage(failureCode(a.reason)) : null,
+    };
+  });
+  events.sort((a, b) => a.occurredAt - b.occurredAt);
+  return {
+    orderReference: o.orderReference,
+    orderStatus: o.orderStatus,
+    statusLabel: o.orderStatus,
+    currentStatusSince: null,
+    historyComplete: false,
+    progression: events,
+    deliveryAttempts,
+    paymentAttempts: paymentAttemptsOf(o),
+    canChangeDeliveryDetails: detailsCanChange(o.orderStatus),
+  };
+}
+
+/** Reads the tracking answer of one of the client's own orders. */
+function readTracking<T>(reference: string, answer: (tracking: OrderTracking) => T): Promise<ActionResult<T>> {
   return read(() => {
     const g = guard();
     if ("refusal" in g) return g.refusal;
     const o = orderByReference(reference, g.user);
-    if (!o) return fail(NOT_FOUND, { status: 404, code: "CLIENT_ORDER_NOT_FOUND" });
-    const events: TrackingEvent[] = [];
-    const add = (type: string, occurredAt: number | null | undefined, attemptNumber: number | null = null, cycleNumber: number | null = null) => {
-      if (occurredAt) events.push({ type, occurredAt, attemptNumber, cycleNumber });
-    };
-    add("ORDER_PLACED", o.createdTime);
-    const task = taskOf(o);
-    add("PICKING_STARTED", task?.startedTime);
-    add("PACKING_CONFIRMED", task?.packedTime);
-    if (packageOf(o)) add("PACKAGE_CREATED", task?.packedTime);
-    const custody = db.events.filter((e) => e.orderID === o.orderID && (e.text === "Package event: Picked up." || e.text === "Package event: Return received."));
-    const pickups: number[] = [];
-    let cycle = 0;
-    for (const e of custody) {
-      if (e.text === "Package event: Picked up.") {
-        cycle += 1;
-        pickups.push(e.time);
-        add("PACKAGE_PICKED_UP", e.time, null, cycle);
-      } else add("PACKAGE_RETURNED_TO_WAREHOUSE", e.time);
-    }
-    const cycleAt = (time: number) => {
-      let found: number | null = null;
-      pickups.forEach((t, index) => {
-        if (t <= time) found = index + 1;
-      });
-      return found;
-    };
-    const attempts = attemptsOf(o).map((a, index) => {
-      const number = index + 1;
-      const attemptCycle = cycleAt(a.startedTime);
-      const outcome = a.outcome === null ? "IN_PROGRESS" : a.outcome;
-      add("DELIVERY_ATTEMPT_STARTED", a.startedTime, number, attemptCycle);
-      add(outcome === "DELIVERED" ? "DELIVERY_COMPLETED" : outcome === "FAILED" ? "DELIVERY_FAILED" : "DELIVERY_ATTEMPT_ENDED", a.endedTime, number, attemptCycle);
-      const version = db.deliveryDetails.filter((d) => d.orderID === o.orderID && d.createdTime <= a.startedTime).reduce((max, d) => Math.max(max, d.version), 1);
-      return {
-        attemptNumber: number,
-        cycleNumber: attemptCycle,
-        deliveryAddressVersion: version,
-        startedAt: a.startedTime,
-        endedAt: a.endedTime,
-        outcome,
-        failureReason: outcome === "FAILED" ? failureMessage(failureCode(a.reason)) : null,
-      };
-    });
-    events.sort((a, b) => a.occurredAt - b.occurredAt);
-    return ok("", {
-      orderReference: o.orderReference,
-      orderStatus: o.orderStatus,
-      statusLabel: o.orderStatus,
-      currentStatusSince: null,
-      historyComplete: false,
-      progression: events,
-      deliveryAttempts: attempts,
-      paymentAttempts: paymentAttemptsOf(o),
-    });
+    return o ? ok("", answer(trackingOf(o))) : fail(NOT_FOUND, { status: 404, code: "CLIENT_ORDER_NOT_FOUND" });
   });
 }
+
+/** C3. GET /api/client/orders/{orderReference}/tracking */
+export const readClientOrderTracking = (reference: string) => readTracking(reference, (tracking) => tracking);
+
+/** Where an order stands after a failed delivery. It needs no endpoint: the tracking answer holds everything. */
+export const readAfterFailure = (reference: string) => readTracking(reference, afterFailureOf);
 
 /** POST /api/client/orders/{orderReference}/cancel (allowed while unpaid, or paid before picking starts) */
 export function cancelClientOrder(reference: string): Promise<ActionResult<{ orderReference: string; orderStatus: "CANCELLED" }>> {
@@ -576,17 +530,18 @@ export function cancelClientOrder(reference: string): Promise<ActionResult<{ ord
     }
     let message = `Order ${o.orderReference} is cancelled.`;
     if (wasPaid) {
-      const paid = paymentsOf(o).find((p) => p.paymentStatus === "ACCEPTED");
       for (const item of itemsOf(o)) {
         const product = productByID(item.productID);
         if (product) product.reservedStock = Math.max(0, product.reservedStock - item.quantity);
       }
-      if (paid) {
-        requestRefund(o, paid, "system");
-        message = `Order ${o.orderReference} is cancelled. A full refund of ${formatMoney(paid.amount)} is requested.`;
+      // Every payment that counts is refunded. One that an Admin recorded just ends, because no money moved.
+      for (const paid of paymentsOf(o).filter((p) => p.paymentStatus === "ACCEPTED" && !db.refunds.some((r) => r.paymentID === p.paymentID))) {
+        if (paid.recordedBy) paid.paymentStatus = "FAILED";
+        else requestRefund(o, paid, "system");
       }
+      message += " What you paid is refunded in full.";
     } else if (openCheckout) {
-      message = `Order ${o.orderReference} is cancelled. If a payment still arrives, it is refunded in full.`;
+      message += " If a payment still arrives, it is refunded in full.";
     }
     return ok(message, { orderReference: o.orderReference, orderStatus: "CANCELLED" });
   }, 520);
@@ -595,9 +550,9 @@ export function cancelClientOrder(reference: string): Promise<ActionResult<{ ord
 // ----- checkout --------------------------------------------------------------------------------------------
 
 /**
- * POST /api/client/orders/{orderReference}/checkout: rechecks the stock and holds the items for one checkout
+ * C2. POST /api/client/orders/{orderReference}/checkout: rechecks the stock and holds the items for one checkout
  * of at most 30 minutes (never past the payment deadline). A repeat within the window returns the same
- * checkout. The stand-in has no payment provider: its "payment page" is the test payment window.
+ * checkout. The stand-in always has the test payment provider.
  */
 export function startCheckout(reference: string): Promise<ActionResult<Checkout>> {
   return request(() => {
@@ -615,7 +570,7 @@ export function startCheckout(reference: string): Promise<ActionResult<Checkout>
       amountHkd: p.amount,
       checkoutExpiresAt: p.checkoutExpiresTime!,
       providerCheckoutAvailable: true,
-      checkoutUrl: `stand-in:test-payment-page/${p.paymentID}`,
+      checkoutProvider: "TEST",
     });
     const open = paymentsOf(o).find((p) => p.paymentStatus === "PENDING" && (p.checkoutExpiresTime ?? 0) > now());
     if (open) return ok("Your payment page is still open.", answer(open));
@@ -635,6 +590,7 @@ export function startCheckout(reference: string): Promise<ActionResult<Checkout>
       endedTime: null,
       checkoutExpiresTime: Math.min(started + CHECKOUT_WINDOW, o.paymentDeadline),
       holds: itemsOf(o).map((i) => ({ productID: i.productID, quantity: i.quantity, released: false })),
+      testPayment: { declinedCount: 0, answeredTime: null },
     };
     for (const hold of payment.holds!) {
       const product = productByID(hold.productID)!;
@@ -646,41 +602,48 @@ export function startCheckout(reference: string): Promise<ActionResult<Checkout>
   }, 520);
 }
 
-// ----- the stand-in payment provider (test mode only; on the live backend the provider's page does this) -------
-
 /**
- * The answer of the stand-in payment provider for one checkout: "PAY" with a test card that works, or
- * "DECLINE" with a declined test card (the hold stays, so the client can try another card). A payment is
- * accepted only after the provider's answer is checked, as the backend's webhook does.
+ * C1. POST /api/client/test-payments/{checkoutId}: the test payment provider's answer for one checkout. A declined card
+ * keeps the hold. A payment that arrives after the order changed is refunded in full. A repeated PAY answers the same.
  */
-export function answerTestPayment(checkoutId: string, outcome: "PAY" | "DECLINE"): Promise<ActionResult<{ orderReference: string; accepted: boolean }>> {
-  const payment = db.payments.find((p) => String(p.paymentID) === checkoutId);
-  const o = payment ? db.orders.find((x) => x.orderID === payment.orderID) : undefined;
-  if (!payment || !o) return respond(fail("This payment page is closed.", { status: 404 }), 300);
-  if (payment.paymentStatus !== "PENDING") return respond(fail("This payment page is closed. Start the payment again.", { status: 409 }), 300);
-  if ((payment.checkoutExpiresTime ?? 0) <= now()) {
-    sweep();
-    return respond(fail(`This payment page closed at ${formatClock(payment.checkoutExpiresTime ?? now())}. Start the payment again.`, { status: 409 }), 300);
-  }
-  if (outcome === "DECLINE") {
-    return respond(fail(`The test card was declined. Your items stay held until ${formatClock(payment.checkoutExpiresTime!)}. Try another card.`, { status: 402, code: "CARD_DECLINED" }), 700);
-  }
-  return request<{ orderReference: string; accepted: boolean }>(() => {
+export async function answerTestPayment(checkoutId: string, outcome: "PAY" | "DECLINE"): Promise<ActionResult<TestPaymentAnswer>> {
+  await respond(null, 700);
+  return request<TestPaymentAnswer>(() => {
+    const g = guard();
+    if ("refusal" in g) return g.refusal;
+    if (outcome === "PAY") {
+      db.switches.beforeNextPayment?.();
+      db.switches.beforeNextPayment = null;
+    }
+    const payment = db.payments.find((p) => String(p.paymentID) === checkoutId);
+    const o = db.orders.find((x) => x.orderID === payment?.orderID && x.clientUserID === g.user.userID);
+    if (!payment || !o) return fail("This payment page could not be found.", { status: 404, code: "CLIENT_TEST_PAYMENT_NOT_FOUND" });
+    const test = (payment.testPayment ??= { declinedCount: 0, answeredTime: null });
+    const answer = () => ok("", { orderReference: o.orderReference, accepted: payment.paymentStatus === "ACCEPTED" });
+    if (outcome === "PAY" && test.answeredTime) return answer();
+    if (test.answeredTime || (payment.checkoutExpiresTime ?? 0) <= now()) {
+      sweep();
+      return fail("This payment page is closed. Start the payment again.", { status: 409, code: "CLIENT_TEST_PAYMENT_CLOSED" });
+    }
+    if (outcome === "DECLINE") {
+      test.declinedCount += 1;
+      return fail("The test card was declined. Your items stay held. Try another card.", { status: 402, code: "CLIENT_TEST_PAYMENT_DECLINED" });
+    }
+    const counts = payment.paymentStatus === "PENDING" && o.orderStatus === "AWAITING_PAYMENT" && (o.paymentDeadline ?? 0) > now();
+    test.answeredTime = now();
     payment.endedTime = now();
-    if (o.orderStatus === "AWAITING_PAYMENT" && (o.paymentDeadline ?? 0) > now()) {
-      payment.paymentStatus = "ACCEPTED";
+    payment.paymentStatus = counts ? "ACCEPTED" : "REFUND_REQUIRED";
+    if (counts) {
       for (const hold of payment.holds ?? []) hold.released = true; // the hold now belongs to the paid order
       o.orderStatus = "READY_FOR_PICKING";
       orderEvent(o, "Payment accepted.");
       addNotice(o, "PAYMENT_CONFIRMED");
-      return ok(`Payment accepted. Order ${o.orderReference} is ready for picking.`, { orderReference: o.orderReference, accepted: true });
+    } else {
+      releaseHolds(payment);
+      requestRefund(o, payment, "system");
     }
-    // The order was cancelled or ran out of time first: the charge is refunded in full, once.
-    payment.paymentStatus = "REFUND_REQUIRED";
-    releaseHolds(payment);
-    requestRefund(o, payment, "system");
-    return ok(`Order ${o.orderReference} was already closed, so the payment is refunded in full.`, { orderReference: o.orderReference, accepted: false });
-  }, 1200);
+    return answer();
+  }, 0);
 }
 
 // ----- notifications ------------------------------------------------------------------------------------
@@ -744,78 +707,30 @@ export function markAllClientNotificationsRead(): Promise<ActionResult<number>> 
   }, 320);
 }
 
-// ----- after a failed delivery (GAP: no Client endpoint yet; the stand-in follows PROJECT_DETAILS 4.5) ----------
+// ----- the delivery details of one order -------------------------------------------------------------------
 
-/** GAP. The state of an order after a failed delivery: where the package is and what the client can do. */
-export function readAfterFailure(reference: string): Promise<ActionResult<AfterFailure | null>> {
-  return read(() => {
-    const g = guard();
-    if ("refusal" in g) return g.refusal;
-    const o = orderByReference(reference, g.user);
-    if (!o) return fail(NOT_FOUND, { status: 404, code: "CLIENT_ORDER_NOT_FOUND" });
-    return ok("", afterFailureOf(o));
-  });
-}
-
-/** GAP. Saves a new version of this order's delivery details (the saved delivery details stay as they are). */
-export function changeOrderDeliveryDetails(reference: string, input: { recipientName: string; contactPhone: string; deliveryAddress: string }): Promise<ActionResult> {
+/**
+ * C5. POST /api/client/orders/{orderReference}/delivery-details: the next delivery of this order uses these details. The saved
+ * delivery details stay as they are. A repeat with the same values saves nothing.
+ */
+export function changeOrderDeliveryDetails(reference: string, input: DeliveryDetailsInput): Promise<ActionResult<OrderDeliveryDetails>> {
   return request(() => {
     const g = guard();
     if ("refusal" in g) return g.refusal;
     const o = orderByReference(reference, g.user);
     if (!o) return fail(NOT_FOUND, { status: 404, code: "CLIENT_ORDER_NOT_FOUND" });
-    if (!afterFailureOf(o)?.canChangeDetails) return fail("The delivery details of this order can no longer be changed.", { status: 409, code: "CLIENT_ORDER_DETAILS_LOCKED" });
+    if (!detailsCanChange(o.orderStatus)) return fail("The delivery details of this order can no longer be changed.", { status: 409, code: "CLIENT_ORDER_DETAILS_LOCKED" });
     for (const field of ["recipientName", "contactPhone", "deliveryAddress"] as DeliveryField[]) {
       const problem = deliveryFieldProblem(field, input[field], true);
       if (problem) return fail(problem, { field, status: 400, code: "CLIENT_ORDER_INVALID" });
     }
-    const version = db.deliveryDetails.filter((d) => d.orderID === o.orderID).reduce((max, d) => Math.max(max, d.version), 0) + 1;
-    db.deliveryDetails.push({
-      orderID: o.orderID,
-      version,
-      recipientName: cleanText("recipientName", input.recipientName),
-      phone: cleanText("contactPhone", input.contactPhone),
-      address: cleanText("deliveryAddress", input.deliveryAddress),
-      createdTime: now(),
-    });
+    const saved = { recipientName: cleanText("recipientName", input.recipientName), phone: cleanText("contactPhone", input.contactPhone), address: cleanText("deliveryAddress", input.deliveryAddress) };
+    const old = newestDetails(o);
+    if (old && old.recipientName === saved.recipientName && old.phone === saved.phone && old.address === saved.address) return ok("", { version: old.version, ...saved });
+    const version = (old?.version ?? 0) + 1;
+    db.deliveryDetails.push({ orderID: o.orderID, version, ...saved, createdTime: now() });
     o.deliveryDetailsVersionCount = version;
     orderEvent(o, `Delivery details version ${version} saved.`);
-    return ok(`The delivery details of order ${o.orderReference} are saved. They apply to this order only.`);
+    return ok("", { version, ...saved });
   }, 420);
 }
-
-function sendRequest(reference: string, type: ClientInstruction["instructionType"]): Promise<ActionResult> {
-  return request(() => {
-    const g = guard();
-    if ("refusal" in g) return g.refusal;
-    const o = orderByReference(reference, g.user);
-    if (!o) return fail(NOT_FOUND, { status: 404, code: "CLIENT_ORDER_NOT_FOUND" });
-    const after = afterFailureOf(o);
-    if (!after?.canRequest) return fail(after?.blockedReason ?? "This order has no failed delivery to decide.", { status: 409, code: "CLIENT_REQUEST_NOT_ALLOWED" });
-    db.instructions.push({
-      instructionID: nextID("instruction"),
-      orderID: o.orderID,
-      instructionType: type,
-      instructionStatus: "PENDING",
-      source: "TRACKING_PAGE",
-      submittedTime: now(),
-      recordedBy: null,
-      identityCheckMethod: null,
-      decidedBy: null,
-      decidedTime: null,
-      note: null,
-    });
-    orderEvent(o, `Client request: ${type === "REDELIVER" ? "Redeliver" : "Cancel"} (entered through Tracking page).`);
-    return type === "REDELIVER"
-      ? ok(`Redelivery of order ${o.orderReference} is requested. The shop reviews it next.`)
-      : ok(`Cancellation of order ${o.orderReference} is requested. The order stays as it is until the shop approves it; then a full refund is requested.`);
-  }, 520);
-}
-
-/** GAP. Records the client's request for redelivery (an Admin approves it, MASTER glossary "Client request"). */
-export const requestRedelivery = (reference: string) => sendRequest(reference, "REDELIVER");
-
-/** GAP. Records the client's request for cancellation after a failed delivery. */
-export const requestCancellation = (reference: string) => sendRequest(reference, "CANCEL");
-
-export { userName };

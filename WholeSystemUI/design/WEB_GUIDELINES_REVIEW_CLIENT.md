@@ -90,3 +90,24 @@ roles; ellipses are the single character; quotes and apostrophes are curly in co
 
 - 0 high findings; 6 medium findings, all fixed; 4 low findings, all fixed.
 - After the fixes: `tests/flows_client.py` 68 of 68 at 1440 x 900 and 390 x 844; `npm run build` passes.
+
+# Review of the changes of 2026-12-03 (done 2026-12-04)
+
+Rules fetched again on 2026-12-04 from the same address. Reviewed: the new and changed files of `src/client/` and the shared parts that
+changed with them (`Journey`, `NoticeList`, `keepCodes`, `LoginPage`). The pages were also checked with order references as long as those of
+the live system (40 characters), at 360, 390, 1024 and 1440 px. **0 high, 4 medium, 8 low.** Every medium finding is fixed.
+
+```text
+src/client/components/DeliveryDetailsCard.tsx - medium - a reload lost a typed address without a word → the browser asks first (lib/useUnsavedWarning.ts, also in Account settings)
+src/client/components/TestPaymentWindow.tsx - medium - the keyboard started again at the top when the window closed → back on the checkout button, or at the result
+src/shared/components/NoticeList.tsx - medium - the visible words "Mark as read" were not one piece of the button's name → "Mark as read: “Delivery failed” of order ORD-10245"
+src/shared/lib/keepCodes.tsx - medium - a live order reference could not break inside a link and made a phone page too wide → it may break anywhere
+src/client/components/DeliveryDetailsCard.tsx - low - the fields could be changed while they were being saved → blocked, as in Account settings
+src/shared/lib/keepCodes.tsx - low - a browser's translation could change order references and SKUs → translate="no"
+src/client/pages/PayPage.tsx - low - "(22 hours left)" broke in two on a narrow phone → fixed
+src/client/pages/OrdersPage.tsx - low - a status sentence left one word on its last line → fixed
+src/shared/components/Journey.tsx - low - on a phone the Now line is seen before the steps and read out after them → kept: both orders make sense
+src/client/components/DeliveryDetailsCard.tsx - low - "Cancel" and Escape drop what was typed → kept: as in every window of the system
+src/client/components/CheckoutBox.tsx - low - the minutes that are left are not read out each time → kept: "until 09:44" is, and a speaking clock disturbs
+all pages - low - headings in sentence case, the fixed date and money formats, examples without an ellipsis → kept: MASTER 13.1, 13.5 and 12.5
+```

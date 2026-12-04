@@ -1,57 +1,71 @@
-// Overview, the Client's start page (MASTER 11.5, DESIGN_PLAN_CLIENT 4.1): what needs the client first, then
-// how each open order is moving, the latest notifications and the counts of all orders. Every number is a link.
+// Overview, the Client's start page (MASTER 11.5, DESIGN_PLAN_CLIENT 4.1 and DESIGN_PLAN_CLIENT_CHANGES 4.3): what needs the client first, then
+// each open order with its progress or with what happens to it, the latest notifications and the counts of all orders. Every number is a link.
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
-import { ChevronRight, CreditCard, PackagePlus, RefreshCw, Undo2 } from "lucide-react";
-import { Button, ButtonLink, EmptyState, PageHeader, ProgressBar, Slip, SlipHeader, StatusBadge, TextLink } from "../../shared/components/ui";
+import { ChevronRight, CreditCard, PackagePlus, RefreshCw } from "lucide-react";
+import { Button, ButtonLink, EmptyState, PageHeader, ProgressBar, Slip, SlipHeader, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
 import { NoticeList } from "../../shared/components/NoticeList";
+import { keepCodes } from "../../shared/lib/keepCodes";
 import { useLoad } from "../../shared/lib/useLoad";
 import { now } from "../../shared/lib/clock";
-import { formatClock, formatMoney, formatTime, plural } from "../../shared/lib/format";
+import { formatClock, formatMoney, plural } from "../../shared/lib/format";
 import { readAllClientOrders, readClientNotifications } from "../api/client";
 import type { OrderSummary } from "../api/types";
-import { noticeTitle, stepsDone, timeLeft } from "../lib/orderView";
-import { chooseLink, orderLink, orderGroups, payLink } from "../lib/orderGroups";
+import { detailsCanChange, isInterrupted, noticeTitle, statusNote, stepsDone, timeLeft } from "../lib/orderView";
+import { orderLink, orderGroups, payLink } from "../lib/orderGroups";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 
 function NeedRow({ order }: { order: OrderSummary }) {
-  const pay = order.clientStep === "PAY";
-  const title = pay ? `Pay for order ${order.orderReference}` : `Choose the next step of order ${order.orderReference}`;
-  const line: ReactNode = pay
-    ? `${formatMoney(order.totalAmountHkd)}. Pay by ${formatTime(order.paymentDeadline)}, ${timeLeft(order.paymentDeadline ?? 0, now())}.`
-    : "The delivery failed and the package is back at the warehouse. Choose redelivery or cancellation.";
+  const title = `Pay for order ${order.orderReference}`;
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4 md:px-5">
       <span aria-hidden="true" className="hidden size-10 shrink-0 place-items-center rounded-control bg-apricot-tint text-terracotta sm:grid">
-        {pay ? <CreditCard className="size-5" /> : <Undo2 className="size-5" />}
+        <CreditCard className="size-5" />
       </span>
       <div className="min-w-0 flex-1 basis-56">
         <p className="font-semibold [overflow-wrap:anywhere]">{title}</p>
-        <p className="text-small text-ink-muted">{line}</p>
+        <p className="text-small text-ink-muted">
+          {formatMoney(order.totalAmountHkd)}. Pay by <TimeText time={order.paymentDeadline} />, {timeLeft(order.paymentDeadline ?? 0, now())}.
+        </p>
       </div>
-      <ButtonLink small to={pay ? payLink(order.orderReference) : chooseLink(order.orderReference)} aria-label={title} className="whitespace-nowrap max-sm:w-full">
-        {pay ? "Pay for order" : "Choose next step"}
+      <ButtonLink small to={payLink(order.orderReference)} aria-label={title} className="whitespace-nowrap max-sm:w-full">
+        Pay for order
       </ButtonLink>
     </li>
   );
 }
 
+/** One open order: its progress, or what happens to it when it does not move forward. */
 function ProgressRow({ order }: { order: OrderSummary }) {
-  const done = stepsDone(order.orderStatus) ?? 0;
+  const done = stepsDone(order.orderStatus);
+  const note = statusNote(order.orderStatus);
   const labelID = `progress-${order.orderReference}`;
   return (
     <li className="px-4 py-3.5 md:px-5">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <TextLink to={orderLink(order.orderReference)} aria-label={`Order ${order.orderReference}`}>
-          {order.orderReference}
+          {keepCodes(order.orderReference)}
         </TextLink>
         <StatusBadge word={order.orderStatus} />
       </div>
-      <p id={labelID} className="mt-2 text-small tabular text-ink-muted">
-        {done} of 7 steps done{order.stepNote ? `. ${order.stepNote}.` : ""}
-      </p>
-      <ProgressBar value={done} max={7} labelID={labelID} tone="teal" className="mt-1.5" />
+      {isInterrupted(order.orderStatus) ? (
+        <p className="mt-2">{note}.</p>
+      ) : (
+        <>
+          <p id={labelID} className="mt-2 text-small tabular text-ink-muted">
+            {done} of 7 steps done{note ? `. ${note}.` : ""}
+          </p>
+          <ProgressBar value={done} max={7} labelID={labelID} tone="teal" className="mt-1.5" />
+        </>
+      )}
+      {detailsCanChange(order.orderStatus) && (
+        <p className="mt-2">
+          <TextLink to={orderLink(order.orderReference)} aria-label={`Check delivery details of order ${order.orderReference}`}>
+            Check delivery details
+          </TextLink>
+        </p>
+      )}
     </li>
   );
 }
@@ -67,8 +81,10 @@ export function OverviewPage() {
   const rows = orders.data ?? [];
   const groups = orderGroups(rows);
   const needs = groups.needsYou;
-  const moving = groups.inProgress.filter((o) => o.clientStep === null);
-  const countLine = needs.length === 0 ? "Nothing needs you. All clear." : `${plural(needs.length, "order needs", "orders need")} you.`;
+  // Orders that do not move forward have news, so they come first.
+  const open = groups.inProgress.filter((o) => o.clientStep === null).sort((a, b) => Number(isInterrupted(b.orderStatus)) - Number(isInterrupted(a.orderStatus)));
+  const allClear = needs.length === 0 && !open.some((o) => isInterrupted(o.orderStatus));
+  const countLine = needs.length === 0 ? (allClear ? "Nothing needs you. All clear." : "Nothing needs you.") : `${plural(needs.length, "order needs", "orders need")} you.`;
 
   const refresh = () => {
     setLoadedAt(now());
@@ -101,8 +117,10 @@ export function OverviewPage() {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:gap-6">
         <Slip labelledBy="overviewNeedsTitle">
           <SlipHeader title="Needs you" titleID="overviewNeedsTitle" count={needs.length} />
-          {needs.length === 0 ? (
-            <p className="flex items-center gap-2 rounded-b-card bg-done-bg/60 px-4 py-3.5 text-label font-semibold text-done-fg md:px-5">All clear. No order waits for you to pay or choose.</p>
+          {allClear ? (
+            <p className="rounded-b-card bg-done-bg/60 px-4 py-3.5 text-label font-semibold text-done-fg md:px-5">All clear. No order waits for your payment.</p>
+          ) : needs.length === 0 ? (
+            <p className="px-4 py-3.5 text-ink-muted md:px-5">No order waits for your payment.</p>
           ) : (
             <ul className="divide-y divide-line">
               {needs.map((order) => (
@@ -112,26 +130,26 @@ export function OverviewPage() {
           )}
         </Slip>
 
-        <Slip labelledBy="overviewMovingTitle">
+        <Slip labelledBy="overviewOpenTitle">
           <SlipHeader
-            title="On the way"
-            titleID="overviewMovingTitle"
-            count={moving.length}
+            title="In progress"
+            titleID="overviewOpenTitle"
+            count={open.length}
             controls={
-              moving.length > 0 ? (
+              open.length > 0 ? (
                 <ButtonLink small level="quiet" className="-mx-2" to="/client/orders?show=progress">
                   Show in My orders
                 </ButtonLink>
               ) : undefined
             }
           />
-          {moving.length === 0 ? (
-            <EmptyState title="No order is on the way." action={<ButtonLink small to="/client/place-order">Place an order</ButtonLink>}>
+          {open.length === 0 ? (
+            <EmptyState title="No order is in progress." action={<ButtonLink small to="/client/place-order">Place an order</ButtonLink>}>
               Orders you pay for show their progress here.
             </EmptyState>
           ) : (
             <ul className="divide-y divide-line">
-              {moving.slice(0, 6).map((order) => (
+              {open.slice(0, 6).map((order) => (
                 <ProgressRow key={order.orderReference} order={order} />
               ))}
             </ul>

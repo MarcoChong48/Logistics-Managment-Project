@@ -1,6 +1,7 @@
 import { getJson } from "./http";
-import { apiPath, apiTime, workAction, type DecidedRow, type WorkPage } from "./liveWork";
-import type { InstructionType, OrderStatus, RefundStatus, ShortageStatus } from "./types";
+import { loadOrderDetail, loadOrders, type LiveOrderDetail, type LiveOrderRow } from "./liveOrders";
+import { apiPath, apiTime, reasonWords, workAction, type DecidedRow, type WorkPage } from "./liveWork";
+import type { OrderStatus, RefundStatus, ShortageStatus } from "./types";
 
 interface CaseOrder { orderID: number; orderReference: string; orderStatus: OrderStatus }
 export interface LiveShortageRow {
@@ -126,105 +127,107 @@ export async function loadWarehouseWorkers() {
   return dto.adminViewWarehouseWorkerWorkloadRowList.map((w) => ({ id: w.userID, username: w.username, count: w.adminViewWarehouseWorkerWorkloadActiveTaskCount }));
 }
 
-export interface LiveInstruction {
-  instructionID: number;
-  instructionType: InstructionType;
-  source: string;
-  submittedTime: number;
-}
+/** The four stages of a failed delivery (contract A10). */
+export type CaseStage = "DELIVERY_FAILED" | "AWAITING_WAREHOUSE" | "READY_FOR_REDELIVERY" | "RETURN_DAMAGED";
+
+/** What a decision about a stuck order needs: what is broken or missing, and who said so. */
+export type StuckFacts = Pick<LiveOrderDetail, "brokenItems" | "pickingFailure" | "refundable">;
+
 export interface LiveFailedDeliveryRow {
-  order: CaseOrder;
-  state: "NEEDS_DECISION" | "WAITING_FOR_CLIENT" | "WAITING_FOR_RETURN";
+  order: CaseOrder & { orderStatus: CaseStage };
+  packageID: number | null;
+  /** Since when the order is in this stage. */
+  stageTime: number | null;
+  /** The Delivery Worker who has the package or is to collect it. */
+  deliveryWorker: string | null;
   latest: { reason: string | null; endedTime: number | null; note: string | null; workerUsername: string | null } | null;
   failureCount: number;
-  daysSinceReturn: number | null;
-  pending: LiveInstruction | null;
-  flags: { review: boolean; reminderDue: boolean; finalReview: boolean };
-  pkg: { lastReminderTime: number | null };
-  nextReminderTime: number | null;
-  canSendReminder: boolean;
+  isRepeatedFailure: boolean;
   hasOpenShortage: boolean;
   isPaid: boolean;
+  /** Only for a damaged return, which waits for the Admin. */
+  facts: StuckFacts | null;
 }
 
 interface WireFailedRow {
   orderID: number;
   orderReference: string;
+  orderStatus: CaseStage;
+  packageID: number | null;
+  adminSearchFailedDeliveryCaseStageTime: string | null;
+  adminSearchFailedDeliveryCaseDeliveryWorkerUsername: string | null;
   adminSearchFailedDeliveryCaseFailureCount: number;
   adminSearchFailedDeliveryCaseLatestFailureReason: string | null;
   adminSearchFailedDeliveryCaseLatestFailureTime: string | null;
   adminSearchFailedDeliveryCaseLatestInternalNote: string | null;
   adminSearchFailedDeliveryCaseLatestWorkerUsername: string | null;
-  adminSearchFailedDeliveryCaseIsReturned: boolean;
-  adminSearchFailedDeliveryCaseDaysSinceReturn: number | null;
-  adminSearchFailedDeliveryCasePendingInstructionID: number | null;
-  adminSearchFailedDeliveryCasePendingInstructionType: InstructionType;
-  adminSearchFailedDeliveryCasePendingInstructionSource: string;
-  adminSearchFailedDeliveryCasePendingInstructionSubmittedTime: string;
   adminSearchFailedDeliveryCaseIsRepeatedFailure: boolean;
-  adminSearchFailedDeliveryCaseWaitingFlag: "NONE" | "REMINDER_DUE" | "FINAL_REVIEW";
-  adminSearchFailedDeliveryCaseLastReminderTime: string | null;
-  adminSearchFailedDeliveryCaseNextReminderTime: string | null;
   adminSearchFailedDeliveryCaseHasOpenShortageCase: boolean;
   adminSearchFailedDeliveryCaseOrderIsPaid: boolean;
 }
-interface ReviewThresholds { reviewFailureCount: number; reminderDays: number; finalReviewDays: number }
+
 export const failedCasesPath = (filter: string, page?: number) => apiPath(page === undefined ? "/api/admin/failed-delivery-cases/csv" : "/api/admin/failed-delivery-cases", {
   adminSearchFailedDeliveryCaseFilter: filter,
   adminSearchFailedDeliveryCasePageNumber: page ?? "",
 });
 
-export async function loadFailedCases(filter: string, page: number): Promise<WorkPage<LiveFailedDeliveryRow> & { thresholds: ReviewThresholds }> {
-  const dto = await getJson<{
-    adminSearchFailedDeliveryCaseRowList: WireFailedRow[];
-    adminSearchFailedDeliveryCasePageNumber: number;
-    adminSearchFailedDeliveryCaseTotalPageCount: number;
-    adminSearchFailedDeliveryCaseTotalRowCount: number;
-    adminSearchFailedDeliveryCaseReviewFailureCount: number;
-    adminSearchFailedDeliveryCaseReminderDays: number;
-    adminSearchFailedDeliveryCaseFinalReviewDays: number;
-  }>(failedCasesPath(filter, page));
+const readFailedCases = (filter: string, page: number) => getJson<{
+  adminSearchFailedDeliveryCaseRowList: WireFailedRow[];
+  adminSearchFailedDeliveryCasePageNumber: number;
+  adminSearchFailedDeliveryCaseTotalPageCount: number;
+  adminSearchFailedDeliveryCaseTotalRowCount: number;
+  adminSearchFailedDeliveryCaseReviewFailureCount: number;
+}>(failedCasesPath(filter, page));
+
+export const countFailedCases = async (filter: string) => (await readFailedCases(filter, 1)).adminSearchFailedDeliveryCaseTotalRowCount;
+
+/** Failed deliveries by stage, oldest stage first. Rows that wait for the Admin come first on their page (MASTER 11.1). */
+export async function loadFailedCases(filter: string, page: number): Promise<WorkPage<LiveFailedDeliveryRow> & { reviewFailureCount: number }> {
+  const dto = await readFailedCases(filter, page);
+  const rows = await Promise.all(dto.adminSearchFailedDeliveryCaseRowList.map(async (r): Promise<LiveFailedDeliveryRow> => ({
+    order: { orderID: r.orderID, orderReference: r.orderReference, orderStatus: r.orderStatus },
+    packageID: r.packageID,
+    stageTime: apiTime(r.adminSearchFailedDeliveryCaseStageTime),
+    deliveryWorker: r.adminSearchFailedDeliveryCaseDeliveryWorkerUsername,
+    latest: r.adminSearchFailedDeliveryCaseFailureCount > 0 ? {
+      reason: reasonWords(r.adminSearchFailedDeliveryCaseLatestFailureReason), endedTime: apiTime(r.adminSearchFailedDeliveryCaseLatestFailureTime),
+      note: r.adminSearchFailedDeliveryCaseLatestInternalNote, workerUsername: r.adminSearchFailedDeliveryCaseLatestWorkerUsername,
+    } : null,
+    failureCount: r.adminSearchFailedDeliveryCaseFailureCount,
+    isRepeatedFailure: r.adminSearchFailedDeliveryCaseIsRepeatedFailure,
+    hasOpenShortage: r.adminSearchFailedDeliveryCaseHasOpenShortageCase,
+    isPaid: r.adminSearchFailedDeliveryCaseOrderIsPaid,
+    facts: r.orderStatus === "RETURN_DAMAGED" ? await loadOrderDetail(String(r.orderID)) : null,
+  })));
   return {
-    rows: dto.adminSearchFailedDeliveryCaseRowList.map((r) => {
-      const pending = r.adminSearchFailedDeliveryCasePendingInstructionID === null ? null : {
-        instructionID: r.adminSearchFailedDeliveryCasePendingInstructionID,
-        instructionType: r.adminSearchFailedDeliveryCasePendingInstructionType,
-        source: r.adminSearchFailedDeliveryCasePendingInstructionSource,
-        submittedTime: Date.parse(r.adminSearchFailedDeliveryCasePendingInstructionSubmittedTime),
-      };
-      const state = !r.adminSearchFailedDeliveryCaseIsReturned ? "WAITING_FOR_RETURN" : pending ? "NEEDS_DECISION" : "WAITING_FOR_CLIENT";
-      const nextReminderTime = apiTime(r.adminSearchFailedDeliveryCaseNextReminderTime);
-      return {
-        order: { orderID: r.orderID, orderReference: r.orderReference, orderStatus: "DELIVERY_FAILED" },
-        state, pending, nextReminderTime,
-        latest: r.adminSearchFailedDeliveryCaseFailureCount > 0 ? {
-          reason: r.adminSearchFailedDeliveryCaseLatestFailureReason, endedTime: apiTime(r.adminSearchFailedDeliveryCaseLatestFailureTime),
-          note: r.adminSearchFailedDeliveryCaseLatestInternalNote, workerUsername: r.adminSearchFailedDeliveryCaseLatestWorkerUsername,
-        } : null,
-        failureCount: r.adminSearchFailedDeliveryCaseFailureCount,
-        daysSinceReturn: r.adminSearchFailedDeliveryCaseDaysSinceReturn,
-        flags: {
-          review: r.adminSearchFailedDeliveryCaseIsRepeatedFailure,
-          reminderDue: r.adminSearchFailedDeliveryCaseWaitingFlag === "REMINDER_DUE",
-          finalReview: r.adminSearchFailedDeliveryCaseWaitingFlag === "FINAL_REVIEW",
-        },
-        pkg: { lastReminderTime: apiTime(r.adminSearchFailedDeliveryCaseLastReminderTime) },
-        canSendReminder: state === "WAITING_FOR_CLIENT" && nextReminderTime === null,
-        hasOpenShortage: r.adminSearchFailedDeliveryCaseHasOpenShortageCase,
-        isPaid: r.adminSearchFailedDeliveryCaseOrderIsPaid,
-      };
-    }),
+    rows: rows.toSorted((x, y) => Number(y.order.orderStatus === "RETURN_DAMAGED") - Number(x.order.orderStatus === "RETURN_DAMAGED")),
     page: dto.adminSearchFailedDeliveryCasePageNumber, pageCount: dto.adminSearchFailedDeliveryCaseTotalPageCount, total: dto.adminSearchFailedDeliveryCaseTotalRowCount,
-    thresholds: { reviewFailureCount: dto.adminSearchFailedDeliveryCaseReviewFailureCount, reminderDays: dto.adminSearchFailedDeliveryCaseReminderDays, finalReviewDays: dto.adminSearchFailedDeliveryCaseFinalReviewDays },
+    reviewFailureCount: dto.adminSearchFailedDeliveryCaseReviewFailureCount,
   };
 }
 
-export async function findFailedCase(orderID: number) {
-  for (let n = 1; ; n += 1) {
-    const page = await loadFailedCases("ALL", n);
-    const row = page.rows.find((r) => r.order.orderID === orderID);
-    if (row || n >= page.pageCount) return row ?? null;
+export interface PickingFailedRow extends LiveOrderRow {
+  facts: StuckFacts | null;
+}
+
+/** Orders whose picking failed: they wait for the Admin to refund and cancel them, or to send them back to picking. */
+export async function loadPickingFailed(page: number): Promise<WorkPage<PickingFailedRow>> {
+  const orders = await loadOrders({ keyword: "", status: "PICKING_FAILED", from: "", to: "" }, page);
+  return { ...orders, rows: await Promise.all(orders.rows.map(async (r) => ({ ...r, facts: await loadOrderDetail(String(r.order.orderID)) }))) };
+}
+
+/** Packages at the warehouse that nobody collects yet. The answer of the menu counters says how many to look for. */
+export async function loadWaitingPackages(): Promise<LiveOrderRow[]> {
+  const { adminViewMenuCounterWaitingForDeliveryWorkerCount: wanted } = await getJson<{ adminViewMenuCounterWaitingForDeliveryWorkerCount: number }>("/api/admin/menu-counters");
+  const found: LiveOrderRow[] = [];
+  for (const status of ["READY_FOR_PICKUP", "READY_FOR_REDELIVERY"]) {
+    for (let page = 1, pages = 1; page <= pages && found.length < wanted; page += 1) {
+      const orders = await loadOrders({ keyword: "", status, from: "", to: "" }, page);
+      found.push(...orders.rows.filter((r) => r.waitsForDeliveryWorker));
+      pages = orders.pageCount;
+    }
   }
+  return found.sort((x, y) => (x.packageID ?? 0) - (y.packageID ?? 0));
 }
 
 export interface LiveHeldRow {
@@ -267,10 +270,11 @@ export async function loadHeldPackages(page: number): Promise<WorkPage<LiveHeldR
 
 export async function loadDeliveryWorkers() {
   const dto = await getJson<{
-    adminViewDeliveryWorkerWorkloadRowList: { userID: number; username: string; adminViewDeliveryWorkerWorkloadHeldPackageCount: number; adminViewDeliveryWorkerWorkloadResponsiblePackageCount: number }[];
+    adminViewDeliveryWorkerWorkloadRowList: { userID: number; username: string; adminViewDeliveryWorkerWorkloadHeldPackageCount: number; adminViewDeliveryWorkerWorkloadResponsiblePackageCount: number; adminViewDeliveryWorkerWorkloadWaitingPackageCount: number }[];
   }>("/api/admin/held-packages/worker-workload");
   return dto.adminViewDeliveryWorkerWorkloadRowList.map((w) => ({
     id: w.userID, username: w.username, held: w.adminViewDeliveryWorkerWorkloadHeldPackageCount, responsible: w.adminViewDeliveryWorkerWorkloadResponsiblePackageCount,
+    toCollect: w.adminViewDeliveryWorkerWorkloadWaitingPackageCount,
   }));
 }
 
@@ -324,15 +328,8 @@ const decide = (path: string, body: unknown) => workAction<DecidedRow, DecidedRo
 export const decideShortageWait = (id: number, reason: string) => decide(`/api/admin/shortage-cases/${id}/wait`, { adminDecideShortageWaitReason: reason.trim() });
 export const decideShortageCancel = (id: number, reason: string, confirmed: boolean) => decide(`/api/admin/shortage-cases/${id}/cancel`, { adminDecideShortageCancelReason: reason.trim(), adminDecideShortageCancelStockCorrectionIsConfirmed: confirmed });
 export const reassignPickingTask = (id: number, worker: number, reason: string) => decide(`/api/admin/picking-tasks/${id}/reassign`, { adminReassignPickingTaskNewWorkerUserID: worker, adminReassignPickingTaskReason: reason.trim() });
-export const sendReminder = (id: number) => workAction<{ message: string }, undefined>(`/api/admin/failed-delivery-cases/${id}/reminder`, undefined, ({ message }) => ({ ok: true, message }));
-export const recordClientInstruction = (id: number, type: InstructionType, confirmed: boolean, method: string, pendingID: number | null) =>
-  decide(`/api/admin/failed-delivery-cases/${id}/client-instruction`, {
-    adminRecordClientInstructionType: type, adminRecordClientInstructionIdentityIsConfirmed: confirmed,
-    adminRecordClientInstructionIdentityCheckMethod: method.trim(), adminRecordClientInstructionExpectedPendingInstructionID: pendingID,
-  });
-export const approveRedelivery = (id: number, note: string) => decide(`/api/admin/client-instructions/${id}/approve-redelivery`, { adminApproveRedeliveryNote: note.trim() });
-export const approveCancellation = (id: number, note: string) => decide(`/api/admin/client-instructions/${id}/approve-cancellation`, { adminApproveCancellationNote: note.trim() });
-export const rejectClientInstruction = (id: number, reason: string) => decide(`/api/admin/client-instructions/${id}/reject`, { adminRejectClientInstructionReason: reason.trim() });
+/** Another Delivery Worker for a package that waits at the warehouse, or the first one when nobody is assigned (contract A3). */
+export const changeDeliveryWorker = (packageID: number, worker: number, reason: string) => decide(`/api/admin/packages/${packageID}/delivery-worker`, { adminChangeDeliveryWorkerNewWorkerUserID: worker, adminChangeDeliveryWorkerReason: reason.trim() });
 export const reassignDelivery = (id: number, worker: number, reason: string) => decide(`/api/admin/held-packages/${id}/reassign`, { adminReassignDeliveryNewWorkerUserID: worker, adminReassignDeliveryReason: reason.trim() });
 export const retryRefund = (id: number, reason: string) => decide(`/api/admin/refunds/${id}/retry`, { adminRetryRefundReason: reason.trim() });
 

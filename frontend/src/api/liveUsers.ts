@@ -1,5 +1,6 @@
 import { adminAddress, failedAction, parseTime, sendAdminMessage } from "./adminLists";
 import { sendJson } from "./http";
+import { plural } from "../lib/format";
 import type { AccountStatus, ActionResult, DeliveryWorkerProfile, Role } from "./types";
 
 const USERS = "/api/admin/users";
@@ -104,22 +105,33 @@ export const userImpactAddress = (userID: number) => `${USERS}/${userID}/impact`
 export interface UserImpact {
   adminPreviewUserImpactActivePickingTaskCount: number;
   adminPreviewUserImpactActivePickingOrderReferenceList: string[];
-  adminPreviewUserImpactOpenPickupListCount: number;
+  /** Packages to collect. They are no active work: a ban, a deactivation or a role change moves them to another worker. */
+  adminPreviewUserImpactWaitingPackageCount: number;
+  adminPreviewUserImpactWaitingPackageOrderReferenceList: string[];
   adminPreviewUserImpactHeldPackageCount: number;
   adminPreviewUserImpactHeldPackageOrderReferenceList: string[];
   adminPreviewUserImpactOpenClientOrderCount: number;
   adminPreviewUserImpactHasActiveWork: boolean;
 }
 
+const countWithOrders = (count: number, name: string, refs: string[], many?: string) => {
+  const rest = count - refs.length;
+  return `${plural(count, name, many)}${refs.length ? ` (${refs.join(", ")}${rest > 0 ? ` and ${rest} more` : ""})` : ""}`;
+};
+
 export function workText(impact: UserImpact): string {
   const lines: string[] = [];
-  const addWork = (count: number, name: string, refs?: string[]) => {
-    if (count) lines.push(`${count} ${name}${count === 1 ? "" : "s"}${refs?.length ? ` (${refs.join(", ")})` : ""}`);
-  };
-  addWork(impact.adminPreviewUserImpactActivePickingTaskCount, "active picking task", impact.adminPreviewUserImpactActivePickingOrderReferenceList);
-  addWork(impact.adminPreviewUserImpactOpenPickupListCount, "open pickup list");
-  addWork(impact.adminPreviewUserImpactHeldPackageCount, "held package", impact.adminPreviewUserImpactHeldPackageOrderReferenceList);
+  const tasks = impact.adminPreviewUserImpactActivePickingTaskCount;
+  const held = impact.adminPreviewUserImpactHeldPackageCount;
+  if (tasks) lines.push(countWithOrders(tasks, "active picking task", impact.adminPreviewUserImpactActivePickingOrderReferenceList));
+  if (held) lines.push(countWithOrders(held, "held package", impact.adminPreviewUserImpactHeldPackageOrderReferenceList));
   return lines.join(", ");
+}
+
+/** "2 packages to collect (TEST-0005, TEST-0010)", or an empty text. */
+export function packagesToCollect(impact: UserImpact): string {
+  const count = impact.adminPreviewUserImpactWaitingPackageCount;
+  return count ? countWithOrders(count, "package to collect", impact.adminPreviewUserImpactWaitingPackageOrderReferenceList, "packages to collect") : "";
 }
 
 export interface TemporaryPasswordAnswer {

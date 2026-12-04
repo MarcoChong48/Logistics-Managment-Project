@@ -4,16 +4,18 @@
 
 import { useEffect, useState } from "react";
 import { History, Search } from "lucide-react";
-import { Button, CellMain, CellSub, EmptyState, Note, PageHeader, Slip, SlipHeader, SlipStrip, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
+import { Button, CellSub, EmptyState, Note, PageHeader, Slip, SlipHeader, SlipStrip, StatusBadge, TimeText } from "../../shared/components/ui";
 import { DataTable, type Column } from "../../shared/components/DataTable";
 import { Pager } from "../../shared/components/Pager";
 import { SelectBox, inputClass } from "../../shared/components/form";
 import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
+import { useWideTables } from "../../shared/lib/useMediaQuery";
 import { formatClock } from "../../shared/lib/format";
 import { hidePrivateValue } from "../../shared/lib/privacy";
 import { cn } from "../../shared/lib/cn";
 import type { Attempt, RetainedSummary } from "../api/types";
+import { PackageLink } from "../components/PackageLink";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 import { ProofWindow } from "../components/ProofWindow";
 import { FAILURE_WORDS, isCodeSearch, proofWords } from "../lib/words";
@@ -24,6 +26,7 @@ const OUTCOMES = [
   { value: "IN_PROGRESS", label: "On the way" },
   { value: "DELIVERED", label: "Delivered" },
   { value: "FAILED", label: "Failed" },
+  { value: "STOPPED", label: "Stopped" },
 ];
 const PROOFS = [
   { value: "ALL", label: "All proof" },
@@ -37,6 +40,7 @@ export function HistoryPage() {
   const { values, set, clear } = useListParams({ q: "", outcome: "ALL", proof: "ALL", page: "1" });
   const [localSearch, setLocalSearch] = useState("");
   const [previewID, setPreviewID] = useState<string | null>(null);
+  const isTable = useWideTables();
   const urlSearch = isCodeSearch(values.q) ? values.q : "";
   const search = urlSearch || localSearch;
 
@@ -63,17 +67,11 @@ export function HistoryPage() {
 
   const columns: Column<Attempt>[] = [
     {
-      key: "order",
-      title: "Order",
+      key: "package",
+      title: "Package ID",
       mobile: "title",
-      cell: (a) => (
-        <>
-          <CellMain>
-            <TextLink to={`/delivery/deliveries/${a.orderReference}`}>{a.orderReference}</TextLink>
-          </CellMain>
-          <CellSub>Attempt {a.id}</CellSub>
-        </>
-      ),
+      className: "min-w-[148px]",
+      cell: (a) => <PackageLink id={a.packageId} orderReference={a.orderReference} isTable={isTable} />,
     },
     {
       key: "outcome",
@@ -85,7 +83,7 @@ export function HistoryPage() {
       key: "reason",
       title: "Reason and note",
       mobile: "wide",
-      mobileHidden: (a) => a.outcome !== "FAILED",
+      mobileHidden: (a) => a.outcome !== "FAILED" && a.outcome !== "STOPPED",
       className: "min-w-[200px]",
       cell: (a) =>
         a.outcome === "FAILED" ? (
@@ -93,11 +91,23 @@ export function HistoryPage() {
             <p>{FAILURE_WORDS[a.reason ?? "OTHER"] ?? "Other"}</p>
             {a.note && <p className="text-small text-ink-muted">“{hidePrivateValue(a.note)}”</p>}
           </div>
+        ) : a.outcome === "STOPPED" ? (
+          "An Admin changed the order."
         ) : (
           <span className="text-ink-muted">-</span>
         ),
     },
-    { key: "started", title: "Started", mobile: "field", cell: (a) => <TimeText time={a.startedAt} /> },
+    {
+      key: "started",
+      title: "Started",
+      mobile: "field",
+      cell: (a) => (
+        <>
+          <TimeText time={a.startedAt} />
+          <CellSub>Attempt {a.id}</CellSub>
+        </>
+      ),
+    },
     { key: "finished", title: "Finished", mobile: "field", mobileHidden: (a) => a.endedAt === null, cell: (a) => <TimeText time={a.endedAt} /> },
     {
       key: "proof",
@@ -129,7 +139,7 @@ export function HistoryPage() {
   ];
 
   const retainedColumns: Column<RetainedSummary>[] = [
-    { key: "order", title: "Order", mobile: "title", cell: (r) => <span className="whitespace-nowrap">{r.orderReference}</span> },
+    { key: "package", title: "Package ID", mobile: "title", cell: (r) => <PackageLink id={r.packageId} orderReference={r.orderReference} isTable={isTable} /> },
     { key: "outcome", title: "Outcome", mobile: "aside", cell: (r) => <StatusBadge word={r.outcome} /> },
     { key: "time", title: "Time", mobile: "field", cell: (r) => <TimeText time={r.eventAt} /> },
   ];

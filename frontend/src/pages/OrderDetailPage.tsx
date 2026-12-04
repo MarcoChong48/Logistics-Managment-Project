@@ -1,15 +1,17 @@
-import { useCallback, useEffect, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { ArrowLeft, SearchX, ShieldCheck } from "lucide-react";
 import { loadOrderDetail } from "../api/liveOrders";
 import { useWorkQuery } from "../api/liveWork";
 import { WorkQueryNotice } from "../components/WorkQueryNotice";
 import {
+  Button,
   ButtonLink,
   CellSub,
   Empty,
   EmptyState,
   FactList,
+  Flag,
   Note,
   PageHeader,
   Part,
@@ -20,14 +22,20 @@ import {
   TimeText,
 } from "../components/ui";
 import { DataTable, type Column } from "../components/DataTable";
+import { ChangeStatusDialog } from "../components/ChangeStatusDialog";
+import { DecisionBand } from "../components/DecisionBand";
+import { DeliveryWorkerDialog } from "../components/DeliveryWorkerDialog";
 import { JourneyRoute } from "../components/Route";
+import { BrokenItemLines, PickingFailureLine } from "../components/StuckFacts";
 import { Timeline } from "../components/Timeline";
+import type { OrderStatus } from "../api/types";
 import { formatMoney, plainWord, plural } from "../lib/format";
 import { useWideTables } from "../lib/useMediaQuery";
 
 const BACK: Record<string, [string, string]> = {
   delivery: ["/admin/delivery-cases", "Back to delivery cases"],
   warehouse: ["/admin/warehouse-cases", "Back to warehouse cases"],
+  notifications: ["/admin/notifications", "Back to notifications"],
 };
 
 function BackLink({ to, children }: { to: string; children: ReactNode }) {
@@ -45,6 +53,7 @@ export function OrderDetailPage() {
   const wide = useWideTables();
   const result = useWorkQuery(useCallback(() => loadOrderDetail(reference), [reference]));
   const detail = result.data;
+  const [open, setOpen] = useState<{ kind: "status"; start: OrderStatus | null } | { kind: "worker" } | null>(null);
   const from = (location.state as { from?: string } | null)?.from;
   const [backTo, backLabel] = (from && BACK[from]) || ["/admin/orders", "Back to orders"];
 
@@ -54,7 +63,7 @@ export function OrderDetailPage() {
     }
   }, [location.hash, detail?.order.orderID]);
 
-  if (result.pending || result.error) {
+  if (detail === undefined) {
     return (
       <>
         <PageHeader title="Order" back={<BackLink to={backTo}>{backLabel}</BackLink>} />
@@ -78,6 +87,19 @@ export function OrderDetailPage() {
 
   const { order } = detail;
   const total = detail.items.reduce((sum, i) => sum + i.lineTotal, 0);
+  const { pkg } = detail;
+  // While the order waits for the Admin, its band names the broken items.
+  const waitsForDecision = order.orderStatus === "PICKING_FAILED" || order.orderStatus === "RETURN_DAMAGED";
+  const refundOrCancel = detail.refundable > 0 ? "Refund and cancel" : "Cancel order";
+  const startCancel = (
+    <Button level="danger" onClick={() => setOpen({ kind: "status", start: "CANCELLED" })}>
+      {refundOrCancel}
+    </Button>
+  );
+  const changed = () => {
+    setOpen(null);
+    result.refresh();
+  };
   const openShortage = detail.shortageCases.some(({ c }) => c.caseStatus === "OPEN" || c.caseStatus === "WAITING_RESTOCK");
 
   const itemColumns: Column<(typeof detail.items)[number]>[] = [
@@ -95,12 +117,47 @@ export function OrderDetailPage() {
         back={<BackLink to={backTo}>{backLabel}</BackLink>}
         title={
           <>
-            <span>Order {order.orderReference}</span>
+            <span className="[overflow-wrap:anywhere]">Order {order.orderReference}</span>
             <StatusBadge word={order.orderStatus} />
+            {detail.deliveredWithoutProof && <Flag family="closed">Set by an Admin, no proof</Flag>}
           </>
         }
         count={`Client ${detail.client}, ${formatMoney(order.totalAmount)}`}
+        actions={
+          <Button id="changeStatus" onClick={() => setOpen({ kind: "status", start: null })}>
+            Change status
+          </Button>
+        }
       />
+      {result.error && <Slip className="mb-5"><WorkQueryNotice {...result} /></Slip>}
+
+      {order.orderStatus === "PICKING_FAILED" && (
+        <DecisionBand
+          title="Picking failed"
+          action={
+            <>
+              <Button onClick={() => setOpen({ kind: "status", start: "READY_FOR_PICKING" })}>Pick again</Button>
+              {startCancel}
+            </>
+          }
+        >
+          {detail.pickingFailure && <p><PickingFailureLine failure={detail.pickingFailure} /></p>}
+          <BrokenItemLines items={detail.brokenItems} />
+        </DecisionBand>
+      )}
+      {order.orderStatus === "RETURN_DAMAGED" && (
+        <DecisionBand title="The returned package is damaged" action={startCancel}>
+          {detail.brokenItems.length > 0 ? <BrokenItemLines items={detail.brokenItems} /> : <p>No broken item is recorded yet. The Warehouse records broken items on Stock.</p>}
+        </DecisionBand>
+      )}
+      {pkg?.waitsForDeliveryWorker && (
+        <DecisionBand
+          title={`Package ${pkg.packageID} waits for a Delivery Worker`}
+          action={<Button onClick={() => setOpen({ kind: "worker" })}>Assign Delivery Worker</Button>}
+        >
+          <p>Nobody collects it yet.</p>
+        </DecisionBand>
+      )}
 
       <Slip labelledBy="journeyTitle">
         <SlipHeader title="Journey" titleID="journeyTitle" />
@@ -109,11 +166,9 @@ export function OrderDetailPage() {
             stops={detail.journey.stops}
             now={detail.journey.now}
             decide={
-              detail.instructions.some((i) => i.instructionStatus === "PENDING") && order.orderStatus === "DELIVERY_FAILED"
-                ? { to: "/admin/delivery-cases?show=NEEDS_DECISION", label: "Decide on Delivery cases" }
-                : detail.shortageCases.some(({ c }) => c.caseStatus === "OPEN")
-                  ? { to: `/admin/warehouse-cases?case=${detail.shortageCases.find(({ c }) => c.caseStatus === "OPEN")!.c.shortageCaseID}`, label: "Decide on Warehouse cases" }
-                  : null
+              detail.shortageCases.some(({ c }) => c.caseStatus === "OPEN")
+                ? { to: `/admin/warehouse-cases?case=${detail.shortageCases.find(({ c }) => c.caseStatus === "OPEN")!.c.shortageCaseID}`, label: "Decide on Warehouse cases" }
+                : null
             }
           />
         </SlipBody>
@@ -125,6 +180,7 @@ export function OrderDetailPage() {
           <SlipBody className="space-y-4">
             <FactList
               columns={2}
+              className="lg:max-xl:grid-cols-1"
               facts={[
                 ["Client", detail.client],
                 ["Created", <TimeText key="c" time={order.createdTime} />],
@@ -182,14 +238,19 @@ export function OrderDetailPage() {
                 key: "times",
                 title: "Times",
                 mobile: "wide",
-                cell: (p) => (
+                cell: (p) => p.recordedBy ? (
+                  <>
+                    <p>Paid: recorded by an Admin</p>
+                    <CellSub>{p.recordedBy}, <TimeText time={p.createdTime} />. No money moved.</CellSub>
+                  </>
+                ) : (
                   <>
                     <p>
                       Started <TimeText time={p.createdTime} />
                     </p>
-                    {p.endedTime && (
+                    {(p.acceptedTime ?? p.endedTime) && (
                       <p>
-                        {p.paymentStatus === "ACCEPTED" ? "Accepted" : "Ended"} <TimeText time={p.endedTime} />
+                        {p.acceptedTime ? "Accepted" : "Ended"} <TimeText time={p.acceptedTime ?? p.endedTime} />
                       </p>
                     )}
                   </>
@@ -244,10 +305,12 @@ export function OrderDetailPage() {
                   facts={[
                     ["Task status", <StatusBadge key="t" word={detail.task.taskStatus} />],
                     ["Started", <TimeText key="s" time={detail.task.startedTime} />],
-                    ["Packing confirmed", <TimeText key="p" time={detail.task.packedTime} />],
+                    detail.pickingFailure
+                      ? ["Cancelled", <TimeText key="f" time={detail.pickingFailure.failedTime} />]
+                      : ["Packing confirmed", <TimeText key="p" time={detail.task.packedTime} />],
                   ]}
                 />
-                <Part title="Workers" count={detail.assignments.length}>
+                {detail.assignments.length > 0 && <Part title="Workers" count={detail.assignments.length}>
                   <DataTable
                     label="Workers table"
                     rows={detail.assignments}
@@ -258,7 +321,7 @@ export function OrderDetailPage() {
                       { key: "ended", title: "Ended", cell: (a) => <TimeText time={a.endedTime} /> },
                     ]}
                   />
-                </Part>
+                </Part>}
               </>
             ) : (
               <p className="text-ink-muted">Picking has not started. A Warehouse Worker picks the order after payment.</p>
@@ -267,17 +330,44 @@ export function OrderDetailPage() {
         </Slip>
 
         <Slip labelledBy="deliveryTitle">
-          <SlipHeader title="Delivery" titleID="deliveryTitle" />
+          <SlipHeader
+            title="Delivery"
+            titleID="deliveryTitle"
+            controls={
+              pkg?.canChangeDeliveryWorker && !pkg.waitsForDeliveryWorker ? (
+                <Button small id="changeWorker" onClick={() => setOpen({ kind: "worker" })}>
+                  Change Delivery Worker
+                </Button>
+              ) : undefined
+            }
+          />
           <SlipBody className="space-y-4">
-            {detail.pkg ? (
+            {pkg ? (
               <FactList
                 columns={wide ? 3 : 1}
-                className="xl:grid-cols-4"
+                className="xl:grid-cols-[auto_auto_auto_1fr_1fr]"
                 facts={[
-                  ["Package code", <span key="p" className="tabular">{detail.pkg.packageCode}</span>],
-                  ["Where it is", <StatusBadge key="w" word={detail.pkg.location} />],
-                  ["Held by", detail.pkg.heldBy ?? <Empty key="h" />],
-                  ["Responsible worker", detail.pkg.responsibleWorker ?? <Empty key="r" />],
+                  ["Package ID", <span key="i" className="text-[22px] font-bold leading-7 tabular">{pkg.packageID}</span>],
+                  ["Package code", <span key="p" className="tabular">{pkg.packageCode}</span>],
+                  ["Where it is", <StatusBadge key="w" word={pkg.location} />],
+                  [
+                    "Assigned Delivery Worker",
+                    pkg.assignedWorker ? (
+                      <Fragment key="a">
+                        {pkg.assignedWorker}
+                        {pkg.assignedTime && <CellSub className="font-normal">since <TimeText time={pkg.assignedTime} /></CellSub>}
+                      </Fragment>
+                    ) : pkg.waitsForDeliveryWorker ? "Waiting for a Delivery Worker" : <Empty key="a" />,
+                  ],
+                  [
+                    "Held by",
+                    pkg.heldBy ? (
+                      <Fragment key="h">
+                        {pkg.heldBy}
+                        {pkg.responsibleWorker && pkg.responsibleWorker !== pkg.heldBy && <CellSub className="font-normal">{pkg.responsibleWorker} delivers it next</CellSub>}
+                      </Fragment>
+                    ) : <Empty key="h" />,
+                  ],
                 ]}
               />
             ) : (
@@ -289,25 +379,24 @@ export function OrderDetailPage() {
                 rows={detail.attempts}
                 rowKey={(a) => a.attemptID}
                 minWidth="min-w-[760px]"
-                empty={<p className="px-3.5 py-3 text-ink-muted">No rows found.</p>}
+                empty={<p className="px-3.5 py-3 text-ink-muted">No delivery attempt yet.</p>}
                 columns={[
                   { key: "worker", title: "Worker", mobile: "title", cell: (a) => a.workerUsername },
                   { key: "started", title: "Started", cell: (a) => <TimeText time={a.startedTime} /> },
                   { key: "ended", title: "Ended", cell: (a) => <TimeText time={a.endedTime} /> },
-                  { key: "outcome", title: "Outcome", mobile: "aside", cell: (a) => (a.outcome ? <StatusBadge word={a.outcome === "FAILED" ? "FAILED" : "DELIVERED"} /> : <StatusBadge word="OUT_FOR_DELIVERY" />) },
+                  { key: "outcome", title: "Outcome", mobile: "aside", cell: (a) => <StatusBadge word={a.outcome ?? "OUT_FOR_DELIVERY"} /> },
                   { key: "reason", title: "Reason", cell: (a) => a.reason ?? <Empty /> },
                   { key: "note", title: "Note", mobile: "wide", cell: (a) => a.note ?? <Empty /> },
                   { key: "proof", title: "Proof", mobile: "wide", cell: (a) => ((a.photos || a.signatures) ? `${plural(a.photos, "photo")}, ${plural(a.signatures, "signature")} (not viewable by Admin)` : <Empty />) },
                 ]}
               />
             </Part>
-            <Part title="Client requests" count={detail.instructions.length}>
+            {detail.instructions.length > 0 && <Part title="Client requests" count={detail.instructions.length}>
               <DataTable
                 label="Client requests table"
                 rows={detail.instructions}
                 rowKey={(i) => i.instructionID}
                 minWidth="min-w-[760px]"
-                empty={<p className="px-3.5 py-3 text-ink-muted">No rows found.</p>}
                 columns={[
                   { key: "type", title: "Type", mobile: "title", cell: (i) => (i.instructionType === "REDELIVER" ? "Redeliver" : "Cancel") },
                   { key: "status", title: "Status", mobile: "aside", cell: (i) => <StatusBadge word={i.instructionStatus} /> },
@@ -318,12 +407,28 @@ export function OrderDetailPage() {
                   { key: "note", title: "Note", mobile: "wide", cell: (i) => i.note ?? <Empty /> },
                 ]}
               />
-            </Part>
+            </Part>}
           </SlipBody>
         </Slip>
       </div>
 
-      <Slip id="shortage-cases" labelledBy="shortageCasesTitle" className="mt-5 scroll-mt-20">
+      {detail.brokenItems.length > 0 && !waitsForDecision && <Slip labelledBy="brokenTitle" className="mt-5">
+        <SlipHeader title="Broken or missing items" titleID="brokenTitle" count={detail.brokenItems.length} />
+        <DataTable
+          label="Broken or missing items table"
+          rows={detail.brokenItems}
+          rowKey={(b) => b.id}
+          columns={[
+            { key: "item", title: "Item", mobile: "title", cell: (b) => <>{b.productName}<CellSub className="font-normal tabular">{b.SKU}</CellSub></> },
+            { key: "units", title: "Units", numeric: true, cell: (b) => b.units },
+            { key: "reason", title: "Reason", cell: (b) => b.reason },
+            { key: "note", title: "Note", mobile: "wide", cell: (b) => b.note ?? <Empty /> },
+            { key: "recorded", title: "Recorded", mobile: "wide", cell: (b) => <><TimeText time={b.time} />{b.recordedBy && <CellSub>by {b.recordedBy}</CellSub>}</> },
+          ]}
+        />
+      </Slip>}
+
+      {detail.shortageCases.length > 0 && <Slip id="shortage-cases" labelledBy="shortageCasesTitle" className="mt-5 scroll-mt-20">
         <SlipHeader
           title="Shortage cases"
           titleID="shortageCasesTitle"
@@ -340,7 +445,6 @@ export function OrderDetailPage() {
           label="Shortage cases of this order"
           rows={detail.shortageCases}
           rowKey={(s) => s.c.shortageCaseID}
-          empty={<p className="px-4 py-5 text-ink-muted md:px-5">No shortage case.</p>}
           columns={[
             { key: "case", title: "Case", mobile: "title", cell: (s) => <span className="whitespace-nowrap tabular">Case {s.c.shortageCaseID}</span> },
             {
@@ -375,7 +479,7 @@ export function OrderDetailPage() {
             },
           ]}
         />
-      </Slip>
+      </Slip>}
 
       <Slip labelledBy="timelineTitle" className="mt-5">
         <SlipHeader title="Timeline" titleID="timelineTitle" count={detail.days.reduce((sum, d) => sum + d.entries.length, 0)} />
@@ -384,6 +488,29 @@ export function OrderDetailPage() {
           <Note className="mt-5">Times are shown in this browser’s time.</Note>
         </SlipBody>
       </Slip>
+
+      {open?.kind === "status" && (
+        <ChangeStatusDialog
+          orderID={order.orderID}
+          reference={order.orderReference}
+          status={order.orderStatus}
+          start={open.start}
+          // A refusal says that the order changed meanwhile, so the page behind the window is read again.
+          onClose={changed}
+          onDone={changed}
+          returnFocus={() => document.getElementById("changeStatus")}
+        />
+      )}
+      {open?.kind === "worker" && pkg && (
+        <DeliveryWorkerDialog
+          packageID={pkg.packageID}
+          reference={order.orderReference}
+          assigned={pkg.waitsForDeliveryWorker ? null : pkg.assignedWorker}
+          onClose={() => setOpen(null)}
+          onDone={changed}
+          returnFocus={() => document.getElementById("changeWorker") ?? document.getElementById("changeStatus")}
+        />
+      )}
     </>
   );
 }

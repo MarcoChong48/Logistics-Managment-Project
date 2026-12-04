@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { Link } from "react-router";
-import { PackageSearch, RefreshCw, ReceiptText, Truck } from "lucide-react";
+import { PackageSearch, PackageX, RefreshCw, ReceiptText, Truck, Undo2 } from "lucide-react";
 import { loadDashboard, loadDashboardHealth, loadToday } from "../api/liveDashboard";
 import { useWorkQuery } from "../api/liveWork";
 import { useLiveSession } from "../api/session";
@@ -85,9 +85,10 @@ export function DashboardPage() {
   const decided = today.data?.count;
   const recent = today.data?.rows ?? [];
   const total = (decided ?? 0) + summary.open;
-  const needs: Partial<Record<OrderStatus, StopNeed>> = counters.delivery
-    ? { DELIVERY_FAILED: { count: counters.delivery, to: "/admin/delivery-cases?show=NEEDS_DECISION", what: "failed deliveries" } }
-    : {};
+  const needs: Partial<Record<OrderStatus, StopNeed>> = {
+    ...(counters.pickingFailed && { PICKING_FAILED: { count: counters.pickingFailed, to: "/admin/warehouse-cases", what: "failed pickings" } }),
+    ...(counters.returnDamaged && { RETURN_DAMAGED: { count: counters.returnDamaged, to: "/admin/delivery-cases?show=RETURN_DAMAGED", what: "damaged returns" } }),
+  };
   const countLine = summary.open === 0 ? "Nothing waits for a decision. All clear." : `${plural(summary.open, "case waits", "cases wait")} for a decision.`;
 
   return (
@@ -116,6 +117,14 @@ export function DashboardPage() {
           )}
           <ul className="divide-y divide-line">
             <QueueRow
+              icon={<PackageX className="size-5" />}
+              title="Picking failed"
+              line="Orders to refund and cancel, or to pick again"
+              count={counters.pickingFailed}
+              to="/admin/warehouse-cases"
+              openLabel="Open orders whose picking failed"
+            />
+            <QueueRow
               icon={<PackageSearch className="size-5" />}
               title="Shortage cases"
               line="Missing or damaged stock found while picking"
@@ -125,11 +134,19 @@ export function DashboardPage() {
             />
             <QueueRow
               icon={<Truck className="size-5" />}
-              title="Client requests"
-              line="Redelivery or cancellation after a failed delivery"
-              count={counters.delivery}
-              to="/admin/delivery-cases?show=NEEDS_DECISION"
-              openLabel="Open client requests"
+              title="Waiting for a Delivery Worker"
+              line="Packages at the warehouse that nobody collects yet"
+              count={counters.waitingForDeliveryWorker}
+              to="/admin/delivery-cases"
+              openLabel="Open packages that wait for a Delivery Worker"
+            />
+            <QueueRow
+              icon={<Undo2 className="size-5" />}
+              title="Return damaged"
+              line="Returned packages with broken or missing items"
+              count={counters.returnDamaged}
+              to="/admin/delivery-cases?show=RETURN_DAMAGED"
+              openLabel="Open damaged returns"
             />
             <QueueRow
               icon={<ReceiptText className="size-5" />}
@@ -145,8 +162,8 @@ export function DashboardPage() {
             <ul className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">
               {[
                 ["Shortage cases waiting for restock", summary.waitingRestock, "/admin/warehouse-cases?caseStatus=WAITING_RESTOCK"],
-                ["Failed deliveries waiting for the client", summary.waitingForClient, "/admin/delivery-cases?show=NO_CLIENT_REQUEST"],
-                ["Flagged delivery cases", summary.flagged, "/admin/delivery-cases?show=FLAGGED"],
+                ["Packages on their way back", summary.awaitingWarehouse, "/admin/delivery-cases?show=AWAITING_WAREHOUSE"],
+                ["Deliveries that failed twice or more", summary.flagged, "/admin/delivery-cases?show=FLAGGED"],
                 ["Locked users", summary.lockedUsers, "/admin/users?status=LOCKED_NOW"],
               ].map(([label, count, to]) => (
                 <li key={label as string}>

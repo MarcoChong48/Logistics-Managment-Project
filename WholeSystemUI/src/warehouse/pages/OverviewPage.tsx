@@ -3,7 +3,7 @@
 
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Bell, ListChecks, PackageOpen, RefreshCw, Truck, Undo2 } from "lucide-react";
+import { Bell, Boxes, ListChecks, PackageCheck, PackageOpen, RefreshCw, Undo2 } from "lucide-react";
 import { Button, PageHeader, Slip, SlipHeader } from "../../shared/components/ui";
 import { QueuePanel, TodayBand } from "../../shared/components/QueuePanel";
 import { useLoad } from "../../shared/lib/useLoad";
@@ -13,6 +13,7 @@ import { formatClock, plural } from "../../shared/lib/format";
 import { readActivity, readMyOrders, readStock, readSummary, readWarehouseWork } from "../api/warehouse";
 import { CurrentTaskCard, currentTaskOf } from "../components/CurrentTask";
 import { LoadFailed, PageLoading } from "../components/PageStates";
+import { isLow } from "../components/StockFlags";
 
 export function OverviewPage() {
   const [loadedAt, setLoadedAt] = useState(() => now());
@@ -26,8 +27,8 @@ export function OverviewPage() {
 
   const low = useMemo(
     () =>
-      (stock.data ?? [])
-        .filter((p) => p.listingStatus === "ACTIVE" && p.availableStock < p.lowStockThreshold)
+      (stock.data?.productRowList ?? [])
+        .filter((p) => isLow(p) && p.shortfall === 0)
         .sort((a, b) => a.availableStock - b.availableStock || a.sku.localeCompare(b.sku))
         .slice(0, 5),
     [stock.data],
@@ -43,8 +44,9 @@ export function OverviewPage() {
   const today = activity.data?.activityRowList ?? [];
   const packed = today.filter((r) => r.kind === "PACKED");
   const picked = today.filter((r) => r.kind === "ACCEPTED").length - today.filter((r) => r.kind === "REVERSED").length;
-  const listWork = (w?.readyForList ?? 0) + (w?.collectionProblems ?? 0);
-  const waiting = s.myTaskCount + s.availableOrderCount + listWork + (w?.returnsToReceive ?? 0);
+  const returns = w?.returnsToCheck ?? 0;
+  const short = w?.shortfallProducts ?? [];
+  const waiting = s.myTaskCount + s.availableOrderCount + returns;
 
   const countLine =
     waiting === 0
@@ -52,8 +54,7 @@ export function OverviewPage() {
       : [
           s.myTaskCount > 0 ? `${plural(s.myTaskCount, "order")} in progress` : null,
           s.availableOrderCount > 0 ? `${s.availableOrderCount} ready for picking` : null,
-          listWork > 0 ? `${plural(listWork, "package")} for a pickup list` : null,
-          w && w.returnsToReceive > 0 ? `${plural(w.returnsToReceive, "return")} to receive` : null,
+          returns > 0 ? `${plural(returns, "return")} to check` : null,
         ]
           .filter(Boolean)
           .join(", ") + ".";
@@ -122,29 +123,49 @@ export function OverviewPage() {
             lines={[
               { icon: <ListChecks className="size-5" />, title: "My orders", line: "Your picking tasks in progress", count: s.myTaskCount, to: "/warehouse/tasks", openLabel: "Open my orders" },
               { icon: <PackageOpen className="size-5" />, title: "Available orders", line: "Paid orders that nobody started, oldest first", count: s.availableOrderCount, to: "/warehouse/available", openLabel: "Open available orders" },
-              { icon: <Truck className="size-5" />, title: "Pickup lists", line: w && w.collectionProblems > 0 ? `Packed packages for a list, ${plural(w.collectionProblems, "collection problem")}` : "Packed packages that are on no list yet", count: listWork, to: "/warehouse/pickup-lists", openLabel: "Open pickup lists" },
-              { icon: <Undo2 className="size-5" />, title: "Returns", line: "Packages a Delivery Worker brings back, to check", count: w?.returnsToReceive ?? 0, to: "/warehouse/returns", openLabel: "Open returns" },
-              { icon: <Bell className="size-5" />, title: "Notifications", line: "Admin decisions about your work", count: s.unreadAdminNotificationCount, to: "/warehouse/notifications", openLabel: "Open notifications" },
+              { icon: <PackageCheck className="size-5" />, title: "Ready for pickup", line: "Packed packages that wait for their Delivery Worker", count: w?.readyForPickup ?? 0, to: "/warehouse/ready-for-pickup", openLabel: "Open ready for pickup" },
+              { icon: <Undo2 className="size-5" />, title: "Returns", line: "Packages that come back, to check", count: returns, to: "/warehouse/returns", openLabel: "Open returns" },
+              { icon: <Boxes className="size-5" />, title: "Stock", line: "Products with fewer units than paid orders need", count: w?.shortfall ?? 0, to: "/warehouse/stock?show=shortfall", openLabel: "Open the products with a shortfall" },
+              { icon: <Bell className="size-5" />, title: "Notifications", line: "Messages about your work", count: s.unreadAdminNotificationCount, to: "/warehouse/notifications", openLabel: "Open notifications" },
             ]}
             also={
               w
                 ? [
                     { label: "Low stock products", count: w.lowStock, to: "/warehouse/stock?show=low" },
-                    { label: "Products with a shortfall", count: w.shortfall, to: "/warehouse/stock?show=shortfall" },
-                    { label: "Collection problems", count: w.collectionProblems, to: "/warehouse/pickup-lists" },
                     { label: "Scan errors today", count: (activity.data?.scanErrorRowList ?? []).filter((r) => r.time >= startOfToday()).length, to: "/warehouse/scan-log" },
                   ]
                 : undefined
             }
           />
           {!wide && todayBand}
+          {short.length > 0 && (
+            <Slip labelledBy="overviewShortTitle">
+              <SlipHeader title="Shortfall" titleID="overviewShortTitle" count={w?.shortfall} />
+              <ul className="divide-y divide-line">
+                {short.map((p) => (
+                  <li key={p.productID}>
+                    <Link to={`/warehouse/stock/${encodeURIComponent(p.sku)}`} className="flex min-h-14 items-center gap-4 px-4 py-3 hover:bg-hover md:px-5">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold">{p.sku}</span>
+                        <span className="block text-small text-ink-muted">{p.name}</span>
+                      </span>
+                      <span className="text-right">
+                        <span className="block text-[28px] font-bold leading-8 tabular">{p.shortfall}</span>
+                        <span className="block text-small text-ink-muted">short</span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Slip>
+          )}
           {low.length > 0 && (
             <Slip labelledBy="overviewLowTitle">
               <SlipHeader title="Low stock" titleID="overviewLowTitle" count={w?.lowStock ?? low.length} />
               <ul className="divide-y divide-line">
                 {low.map((p) => (
                   <li key={p.productID}>
-                    <Link to={`/warehouse/stock?show=low&q=${encodeURIComponent(p.sku)}`} className="flex min-h-14 items-center gap-4 px-4 py-3 hover:bg-hover md:px-5">
+                    <Link to={`/warehouse/stock/${encodeURIComponent(p.sku)}`} className="flex min-h-14 items-center gap-4 px-4 py-3 hover:bg-hover md:px-5">
                       <span className="min-w-0 flex-1">
                         <span className="block font-semibold">{p.sku}</span>
                         <span className="block text-small text-ink-muted">

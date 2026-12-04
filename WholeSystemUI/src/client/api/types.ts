@@ -2,7 +2,8 @@
 // GrandProject/Integration/backend/src/main/java/com/lms/backend/client/). Two differences, kept on purpose so
 // the pages stay simple: times are numbers (milliseconds; the live adapter parses the ISO strings), and IDs
 // that the backend sends as numbers are strings here, as the current pages already treat them.
-// Fields marked GAP have no endpoint yet; see migration/CLIENT_MIGRATION_FOR_CODEX.md Part 4.
+// Fields marked GAP have no endpoint yet; see migration/CLIENT_MIGRATION_FOR_CODEX.md Part 4. The numbers C1 to C5 are those of
+// BACKEND_CHANGES_FOR_CODEX.md (changes of 2026-12-03).
 
 /** GET /api/client/products?name= (ClientProductResponse) */
 export interface ClientProduct {
@@ -45,7 +46,7 @@ export interface CreatedOrder {
 }
 
 /** What the client must do for an order, if anything. GAP: derived from orderStatus on the live list. */
-export type ClientStep = "PAY" | "CHOOSE" | null;
+export type ClientStep = "PAY" | null;
 
 /** GET /api/client/orders row (ClientOrderListResponse.OrderSummary) */
 export interface OrderSummary {
@@ -57,7 +58,7 @@ export interface OrderSummary {
   itemSummary: { productCount: number; totalQuantity: number };
   /** GAP: the client's next step. The live list has only orderStatus, so the adapter derives it. */
   clientStep: ClientStep;
-  /** GAP: one sub-line (request or refund state). The live list has no payment, refund or request fields. */
+  /** GAP: one sub-line of a cancelled order (its refund, or that its deadline passed). The live list has no payment fields. */
   stepNote: string | null;
 }
 
@@ -127,11 +128,12 @@ export interface DeliveryAttemptRow {
   deliveryAddressVersion: number;
   startedAt: number;
   endedAt: number | null;
+  /** IN_PROGRESS, DELIVERED, FAILED, or UNKNOWN (an Admin stopped the attempt). */
   outcome: string;
   failureReason: string | null;
 }
 
-/** GET /api/client/orders/{orderReference}/tracking (ClientOrderTrackingResponse) */
+/** C3. GET /api/client/orders/{orderReference}/tracking (ClientOrderTrackingResponse) */
 export interface OrderTracking {
   orderReference: string;
   orderStatus: string;
@@ -141,16 +143,26 @@ export interface OrderTracking {
   progression: TrackingEvent[];
   deliveryAttempts: DeliveryAttemptRow[];
   paymentAttempts: PaymentAttemptRow[];
+  /** In Delivery failed, Awaiting Warehouse and Ready for redelivery. */
+  canChangeDeliveryDetails: boolean;
 }
 
-/** POST /api/client/orders/{orderReference}/checkout (ClientCheckoutResponse) */
+/** C2. POST /api/client/orders/{orderReference}/checkout (ClientCheckoutResponse) */
 export interface Checkout {
   checkoutId: string;
   orderReference: string;
   amountHkd: number;
   checkoutExpiresAt: number;
   providerCheckoutAvailable: boolean;
+  /** Left out when no provider is available. TEST has no checkoutUrl. */
+  checkoutProvider?: "STRIPE" | "TEST";
   checkoutUrl?: string;
+}
+
+/** C1. POST /api/client/test-payments/{checkoutId}. Not accepted: the order had changed, and the payment is refunded in full. */
+export interface TestPaymentAnswer {
+  orderReference: string;
+  accepted: boolean;
 }
 
 /** GET /api/client/notifications row (ClientNotificationResponse) */
@@ -168,28 +180,21 @@ export interface NoticesPage {
   nextCursor: string | null;
 }
 
-/**
- * GAP (no Client endpoint yet): the state of an order after a failed delivery, for the choice of
- * PROJECT_DETAILS 4.5 (correct the details, request redelivery or cancellation).
- */
+/** C5. POST /api/client/orders/{orderReference}/delivery-details. The answer is the saved OrderDeliveryDetails. */
+export interface DeliveryDetailsInput {
+  recipientName: string;
+  contactPhone: string;
+  deliveryAddress: string;
+}
+
+/** What readAfterFailure(reference) answers: worked out from C3, null outside the three statuses of canChangeDeliveryDetails. */
 export interface AfterFailure {
-  failedAt: number;
-  failureReason: string;
+  /** Null when the package came back before any attempt. */
+  failedAt: number | null;
+  failureReason: string | null;
+  /** Failed attempts. */
   attemptCount: number;
   packageBack: boolean;
   returnedAt: number | null;
-  request: {
-    type: "REDELIVER" | "CANCEL";
-    status: "PENDING" | "APPROVED" | "REJECTED" | "WITHDRAWN";
-    submittedAt: number;
-    decidedAt: number | null;
-    recordedByAdmin: boolean;
-    note: string | null;
-  } | null;
-  /** The client may still change this order's delivery details (until a redelivery is approved). */
   canChangeDetails: boolean;
-  /** The client may send a request now. */
-  canRequest: boolean;
-  /** Why the request buttons are blocked, when they are. */
-  blockedReason: string | null;
 }

@@ -5,8 +5,10 @@ import { fail, ok, type ActionResult } from "../../shared/lib/result";
 import { handleLiveAccessError } from "../../shared/liveSession";
 import { scanAnswerText } from "../lib/words";
 import type {
-  Activity, ActivityRow, NewOrderRow, NoticeRow, Notices, OrderList, OrderPickupList, OrderRow, OrderView,
-  PickingTask, ScanAnswerData, Summary, WarehouseResourceId,
+  Activity, ActivityRow, BrokenReason, CancelPickingInput, CheckReturnAnswer, CheckReturnInput, NewOrderRow, NoticeRow, Notices,
+  OrderList, OrderRow, OrderView, PackingEvent, PackingView, PickingFailure, PickingTask, ReadyPackage, ReadyPackages, ReturnCheck,
+  ReturnLine, ReturnRow, Returns, ScanAnswerData, StockAnswer, StockHistory, StockList, StockMove, StockRow, Summary,
+  WarehouseResourceId, WarehouseWork,
 } from "./types";
 
 const API = "/api/warehouse";
@@ -23,11 +25,38 @@ type WireActivityRow = WithWireDates<Omit<ActivityRow, "scanned">, "time">;
 type WireActivity = { activityRowList: WireActivityRow[]; scanErrorRowList: WireActivityRow[] };
 type WireOrders = Omit<OrderList, "orderRowList"> & { orderRowList: WithWireDates<OrderRow, "createdTime">[] };
 type WireOrder = WithWireDates<Omit<OrderView, "timelineRowList">, "createdTime"> & { timelineRowList: WireActivityRow[] };
-type WireTask = WithWireDates<Omit<PickingTask, "shortageCases" | "reassigned">, "startTime" | "confirmPackingTime">;
+type WirePacking = Omit<WithWireDates<PackingView, "packedTime" | "readyTime" | "assignedTime">, "eventList" | "returnCheck"> & {
+  eventList: WithWireDates<PackingEvent, "time">[];
+  returnCheck: WithWireDates<ReturnCheck, "checkedTime"> | null;
+};
+type WireTask = Omit<WithWireDates<PickingTask, "startTime" | "confirmPackingTime">, "packing" | "pickingFailure" | "reassigned"> & {
+  packing: WirePacking | null;
+  pickingFailure: WithWireDates<PickingFailure, "failedTime"> | null;
+};
 type WirePickingChange = Omit<ScanAnswerData, "task"> & { task: WireTask };
+type WireReadyPackages = Omit<ReadyPackages, "packageRowList"> & { packageRowList: WithWireDates<ReadyPackage, "readyTime" | "assignedTime">[] };
+type WireReturn = WithWireDates<ReturnRow, "handedBackTime" | "checkedTime">;
+type WireReturns = { waitingRowList: WireReturn[]; checkedRowList: WireReturn[] };
+type WireMove = WithWireDates<StockMove, "time">;
+type WireProduct = Omit<StockRow, "lastMove"> & { lastMove: WireMove | null };
 type WireNotices = {
   adminRowList: WithWireDates<NoticeRow, "createdTime">[];
   newOrderRowList: WithWireDates<NewOrderRow, "readyTime">[];
+};
+
+/** The field that a refusal is about. The stand-in names the same ones. */
+const FIELD_OF: Record<string, string> = {
+  WAREHOUSE_PICKED_QUANTITY_INVALID: "quantity",
+  WAREHOUSE_REVERSAL_REASON_INVALID: "reason",
+  WAREHOUSE_CANCEL_REASON_INVALID: "reason",
+  WAREHOUSE_CANCEL_NOTE_INVALID: "note",
+  WAREHOUSE_CANCEL_UNITS_INVALID: "units",
+  WAREHOUSE_RETURN_CODE_WRONG: "packageCode",
+  WAREHOUSE_RETURN_UNITS_INVALID: "units",
+  WAREHOUSE_UNITS_INVALID: "units",
+  WAREHOUSE_COUNT_INVALID: "units",
+  WAREHOUSE_REASON_INVALID: "reason",
+  WAREHOUSE_NOTE_INVALID: "note",
 };
 
 let dataVersion = 0;
@@ -74,10 +103,7 @@ function asFailure<T>(error: unknown, write: boolean): ActionResult<T> {
   if (write && (status === 0 || status >= 500 || code === "SHARED_UNEXPECTED_ERROR")) {
     return fail("The answer did not arrive.", { code: ANSWER_LOST, status: 0 });
   }
-  const knownField = code === "WAREHOUSE_PICKED_QUANTITY_INVALID"
-    ? "quantity"
-    : code === "WAREHOUSE_REVERSAL_REASON_INVALID" ? "reason" : undefined;
-  return fail(message, { status, code, field: field ?? knownField });
+  return fail(message, { status, code, field: field ?? FIELD_OF[code ?? ""] });
 }
 
 async function call<TWire, T>(
@@ -100,10 +126,12 @@ function toTime(value: string): number {
   return time;
 }
 
-const toOptionalTime = (value: string | null) => value === null ? null : toTime(value);
+const toOptionalTime = (value: string | null | undefined) => value === null || value === undefined ? null : toTime(value);
+const isCount = (value: unknown) => Number.isInteger(value) && (value as number) >= 0;
 const orderPath = (reference: string) => `${API}/orders/${encodeURIComponent(reference)}`;
 const taskPath = (reference: string) => `${orderPath(reference)}/picking-task`;
-const pickupListPath = (reference: string) => `${orderPath(reference)}/pickup-list`;
+const returnPath = (returnID: string) => `${API}/returns/${encodeURIComponent(returnID)}`;
+const stockPath = (productID: string) => `${API}/stock/${encodeURIComponent(productID)}`;
 const orderItemIds = (text: string) => parseNumericIds(text, "orderItemID");
 const notificationIds = (text: string) => parseNumericIds(text, "notificationID");
 
@@ -115,13 +143,58 @@ function readOrderList(path: string) {
 function toTask(wire: WireTask): PickingTask {
   if (!Array.isArray(wire?.lineList) || typeof wire.orderReference !== "string" ||
       typeof wire.canScan !== "boolean" || typeof wire.canConfirmPacking !== "boolean" ||
-      typeof wire.hasOpenShortage !== "boolean" || !["PENDING", "IN_PROGRESS", "PACKED"].includes(wire.taskStatus) ||
+      typeof wire.hasOpenShortage !== "boolean" || typeof wire.canCancelPicking !== "boolean" ||
+      !["PENDING", "IN_PROGRESS", "PACKED", "FAILED"].includes(wire.taskStatus) ||
       wire.lineList.some((line) => !line || !isDecimalId(line.orderItemID) || typeof line.sku !== "string" ||
         typeof line.productName !== "string" || !Number.isInteger(line.orderedQuantity) || !Number.isInteger(line.pickedQuantity))) {
     invalidResponse();
   }
-  return { ...wire, startTime: toOptionalTime(wire.startTime), confirmPackingTime: toOptionalTime(wire.confirmPackingTime) };
+  const { packing, pickingFailure } = wire;
+  return {
+    ...wire,
+    startTime: toOptionalTime(wire.startTime),
+    confirmPackingTime: toOptionalTime(wire.confirmPackingTime),
+    packing: packing ? toPacking(packing) : null,
+    pickingFailure: pickingFailure ? { ...pickingFailure, failedTime: toTime(pickingFailure.failedTime) } : null,
+  };
 }
+
+function checkReturnLines(lines: ReturnLine[]): void {
+  if (!Array.isArray(lines) || lines.some((line) => !isDecimalId(line.orderItemID) || typeof line.sku !== "string" || !isCount(line.quantity))) invalidResponse();
+}
+
+function toPacking(wire: WirePacking): PackingView {
+  if (!isDecimalId(wire.packageID) || typeof wire.packageCode !== "string" || !wire.packageCode || !Array.isArray(wire.eventList)) invalidResponse();
+  if (wire.returnCheck) checkReturnLines(wire.returnCheck.lineList);
+  return {
+    ...wire,
+    packedTime: toTime(wire.packedTime),
+    readyTime: toOptionalTime(wire.readyTime),
+    assignedTime: toOptionalTime(wire.assignedTime),
+    eventList: wire.eventList.map((event) => ({ ...event, time: toTime(event.time) })),
+    returnCheck: wire.returnCheck ? { ...wire.returnCheck, checkedTime: toTime(wire.returnCheck.checkedTime) } : null,
+  };
+}
+
+function toReturn(wire: WireReturn): ReturnRow {
+  if (!isDecimalId(wire.returnID) || !isDecimalId(wire.packageID)) invalidResponse();
+  checkReturnLines(wire.lineList);
+  return { ...wire, handedBackTime: toTime(wire.handedBackTime), checkedTime: toOptionalTime(wire.checkedTime) };
+}
+
+const toMove = (wire: WireMove): StockMove => ({ ...wire, time: toTime(wire.time) });
+
+function toProduct(wire: WireProduct): StockRow {
+  if (!isDecimalId(wire.productID) || typeof wire.sku !== "string" ||
+      ![wire.physicalStock, wire.reservedStock, wire.availableStock, wire.shortfall, wire.lowStockThreshold].every(isCount)) invalidResponse();
+  return { ...wire, lastMove: wire.lastMove ? toMove(wire.lastMove) : null };
+}
+
+const writeStock = (productID: string, action: string, body: object) =>
+  call<{ message: string; product: WireProduct }, StockAnswer>("POST", `${stockPath(productID)}/${action}`, { body }, (answer) => {
+    if (typeof answer.message !== "string") invalidResponse();
+    return ok(answer.message, { message: answer.message, product: toProduct(answer.product) });
+  });
 
 function readPickingTask(reference: string) {
   return call<WireTask, PickingTask>("GET", taskPath(reference), { parse: orderItemIds }, (answer) => ok("", toTask(answer)));
@@ -153,21 +226,6 @@ function writePicking(path: string, options: RequestOptions, expected: ScanAnswe
   });
 }
 
-function readPickupListAnswer(answer: OrderPickupList, required: boolean): OrderPickupList {
-  if (!required && Object.keys(answer).length === 0) return {};
-  if (!isDecimalId(answer.pickupListId) || typeof answer.listQrCode !== "string" || !LIST_CODE.test(answer.listQrCode)) {
-    invalidResponse();
-  }
-  return { pickupListId: answer.pickupListId, listQrCode: answer.listQrCode };
-}
-
-async function readOrderPickupList(reference: string): Promise<ActionResult<OrderPickupList>> {
-  const result = await call<OrderPickupList, OrderPickupList>("GET", pickupListPath(reference), {}, (answer) =>
-    ok("", readPickupListAnswer(answer, false)));
-  if (result.status === 404) return fail("Pickup list creation is unavailable on this server.", { code: result.code, status: 404 });
-  return result;
-}
-
 function toActivity(row: WireActivityRow): ActivityRow {
   const activity = { time: toTime(row.time), kind: row.kind, orderReference: row.orderReference };
   // The accepted and extra-unit templates contain a matched catalogue SKU. A wrong-product
@@ -178,6 +236,7 @@ function toActivity(row: WireActivityRow): ActivityRow {
     return { ...activity, scanned: code, text: `Picked 1 unit of ${label}.` };
   }
   if (row.kind === "PACKED") return { ...activity, text: "Packing confirmed. Order ready for delivery pickup." };
+  if (row.kind === "PICKING_FAILED") return { ...activity, text: "Picking cancelled. An Admin refunds and cancels the order." };
   if (row.kind === "REVERSED") return { ...activity, text: "Pick reversed." };
 
   const extra = /^Extra unit\. All (\d{1,10}) units of ([A-Z0-9-]{3,60})(?: [\s\S]*?)? were already picked\. No unit was added\.$/.exec(row.text);
@@ -216,9 +275,30 @@ export const liveWarehouse = {
     if (typeof answer.packageQrCode !== "string" || !answer.packageQrCode.trim()) invalidResponse();
     return ok("", { packageQrCode: answer.packageQrCode });
   }),
-  readOrderPickupList,
-  createOrderPickupList: (reference: string, requestId: string) =>
-    call<OrderPickupList, OrderPickupList>("POST", pickupListPath(reference), { body: { requestId } }, (answer) => ok("", readPickupListAnswer(answer, true))),
+  cancelPicking: (reference: string, input: CancelPickingInput, requestId: string) =>
+    writePicking(`${taskPath(reference)}/cancel`, { body: { ...input, requestId } }, ["FAILED"]),
+  readWarehouseWork: () => call<WarehouseWork, WarehouseWork>("GET", `${API}/work`, {}, (answer) => {
+    if (![answer.readyForPickup, answer.returnsToCheck, answer.shortfall, answer.lowStock].every(isCount) || !Array.isArray(answer.shortfallProducts)) invalidResponse();
+    return ok("", answer);
+  }),
+  readReadyPackages: () => call<WireReadyPackages, ReadyPackages>("GET", `${API}/ready-packages`, {}, (answer) =>
+    ok("", { ...answer, packageRowList: answer.packageRowList.map((row) => ({ ...row, readyTime: toTime(row.readyTime), assignedTime: toOptionalTime(row.assignedTime) })) })),
+  readReturns: () => call<WireReturns, Returns>("GET", `${API}/returns`, { parse: orderItemIds }, (answer) =>
+    ok("", { waitingRowList: answer.waitingRowList.map(toReturn), checkedRowList: answer.checkedRowList.map(toReturn) })),
+  readReturn: (returnID: string) => call<WireReturn, ReturnRow>("GET", returnPath(returnID), { parse: orderItemIds }, (answer) => ok("", toReturn(answer))),
+  checkReturn: (returnID: string, input: CheckReturnInput, requestId: string) =>
+    call<Omit<CheckReturnAnswer, "returnRow"> & { returnRow: WireReturn }, CheckReturnAnswer>("POST", `${returnPath(returnID)}/check`, { body: { ...input, requestId }, parse: orderItemIds }, (answer) => {
+      if (!["READY_FOR_REDELIVERY", "RETURN_DAMAGED", "CANCELLED"].includes(answer.result) || typeof answer.message !== "string") invalidResponse();
+      return ok(answer.message, { ...answer, returnRow: toReturn(answer.returnRow) });
+    }),
+  readStock: () => call<Omit<StockList, "productRowList"> & { productRowList: WireProduct[] }, StockList>("GET", `${API}/stock`, {}, (answer) =>
+    ok("", { ...answer, productRowList: answer.productRowList.map(toProduct) })),
+  readStockHistory: (productID: string) => call<{ movementRowList: WireMove[] }, StockHistory>("GET", `${stockPath(productID)}/movements`, {}, (answer) =>
+    ok("", { movementRowList: answer.movementRowList.map(toMove) })),
+  recordRestock: (productID: string, units: number, note: string, requestId: string) => writeStock(productID, "restock", { units, note, requestId }),
+  recordCount: (productID: string, counted: number, reason: string, requestId: string) => writeStock(productID, "count", { counted, reason, requestId }),
+  recordBrokenItems: (productID: string, input: { units: number; reason: BrokenReason; note: string }, requestId: string) =>
+    writeStock(productID, "broken", { ...input, requestId }),
   readNotifications: () => call<WireNotices, Notices>("GET", `${API}/notifications`, { parse: notificationIds }, (answer) =>
     ok("", {
       adminRowList: answer.adminRowList.map((row) => ({ ...row, createdTime: toTime(row.createdTime) })),

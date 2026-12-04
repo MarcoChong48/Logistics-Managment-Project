@@ -3,6 +3,8 @@
 // Client pages need (delivery details, notifications, saved delivery details, checkouts) at the end.
 // Field names follow the Admin plan and the database draft. Times are numbers (milliseconds, browser time).
 
+import type { OrderStatusWord } from "../shared/lib/status";
+
 export type Role = "CLIENT" | "WAREHOUSE_WORKER" | "DELIVERY_WORKER" | "ADMIN";
 export type AccountStatus = "ACTIVE" | "INACTIVE" | "BANNED" | "LOCKED";
 
@@ -46,17 +48,8 @@ export interface Product {
   isTest: boolean;
 }
 
-export type OrderStatus =
-  | "AWAITING_PAYMENT"
-  | "READY_FOR_PICKING"
-  | "PICKING"
-  | "READY_FOR_PICKUP"
-  | "SHIPPED"
-  | "OUT_FOR_DELIVERY"
-  | "DELIVERY_FAILED"
-  | "READY_FOR_REDELIVERY"
-  | "DELIVERED"
-  | "CANCELLED";
+/** The 13 order statuses (CHANGE_PLAN.md Part 3). */
+export type OrderStatus = OrderStatusWord;
 
 export interface Order {
   orderID: number;
@@ -67,6 +60,10 @@ export interface Order {
   paymentDeadline: number | null;
   totalAmount: number;
   deliveryDetailsVersionCount: number;
+  /** The status an Admin set last. While the order still has it, a worker's action on it is refused. */
+  adminStatus?: OrderStatus | null;
+  /** The Delivery Worker from whom that change took the package. */
+  adminTookFrom?: string | null;
   isTest: boolean;
 }
 
@@ -77,6 +74,8 @@ export interface OrderItem {
   quantity: number;
   pickedQuantity: number;
   unitPrice: number;
+  /** Units recorded as broken or missing that are no longer held for the order (Picking failed, Return damaged). */
+  lostQuantity?: number;
 }
 
 export interface Payment {
@@ -91,6 +90,10 @@ export interface Payment {
   checkoutExpiresTime?: number;
   /** Items held for this checkout (released when it ends unpaid or the order is cancelled). */
   holds?: Array<{ productID: number; quantity: number; released: boolean }>;
+  /** A checkout of the test payment provider (client_test_payment): declined cards, and when it was paid. */
+  testPayment?: { declinedCount: number; answeredTime: number | null };
+  /** The Admin who recorded the order as paid without money moving (an Admin's status change). */
+  recordedBy?: string | null;
 }
 
 export type RefundStatus = "REQUESTED" | "PENDING" | "REFUNDED" | "FAILED";
@@ -112,12 +115,27 @@ export interface Refund {
   replacedByRefundID: number | null;
 }
 
+/** Why a unit is recorded as broken. MISSING comes only from a return check or from Cancel picking. */
+export type BrokenReason = "BROKEN" | "DAMAGED_IN_STORAGE" | "EXPIRED" | "MISSING" | "OTHER";
+export type PickingFailureReason = "ITEMS_DAMAGED" | "ITEMS_MISSING" | "OTHER";
+
+/** Who cancelled the picking of an order, when and why, with the broken or missing units per item. */
+export interface PickingFailureRow {
+  reason: PickingFailureReason;
+  note: string | null;
+  failedBy: string;
+  failedTime: number;
+  units: Array<{ orderItemID: number; units: number }>;
+}
+
 export interface PickingTask {
   pickingTaskID: number;
   orderID: number;
-  taskStatus: "IN_PROGRESS" | "PACKED" | "CANCELLED";
+  taskStatus: "IN_PROGRESS" | "PACKED" | "FAILED" | "CANCELLED";
   startedTime: number | null;
   packedTime: number | null;
+  /** Set while the task is FAILED. */
+  failure?: PickingFailureRow | null;
 }
 
 export interface PickingAssignment {
@@ -141,6 +159,13 @@ export interface DeliveryPackage {
   lastReassignedBy: string | null;
   returnedTime: number | null;
   lastReminderTime: number | null;
+  /** The Delivery Worker who collects the package (fulfilment.ts assigns it), and since when. */
+  assignedTo?: string | null;
+  assignedTime?: number | null;
+  /** Since when the package waits at the warehouse for its collection. */
+  readySince?: number | null;
+  /** An unpacked package is kept as history; packing the order again uses it again. */
+  emptied?: boolean;
 }
 
 export interface DeliveryAttempt {
@@ -150,7 +175,8 @@ export interface DeliveryAttempt {
   startedTime: number;
   /** Empty while the attempt is still on the way. */
   endedTime: number | null;
-  outcome: "DELIVERED" | "FAILED" | null;
+  /** STOPPED: an Admin changed the order during the attempt. */
+  outcome: "DELIVERED" | "FAILED" | "STOPPED" | null;
   reason: string | null;
   note: string | null;
 }
@@ -279,7 +305,19 @@ export interface OrderDeliveryDetail {
   createdTime: number;
 }
 
-export type NotificationType = "PAYMENT_CONFIRMED" | "SHIPPED" | "DELIVERY_FAILED" | "DELIVERED" | "GENERAL";
+export type NotificationType =
+  | "PAYMENT_CONFIRMED"
+  | "SHIPPED"
+  | "DELIVERY_FAILED"
+  | "DELIVERED"
+  | "GENERAL"
+  // Added on 2026-12-03 (BACKEND_CHANGES_FOR_CODEX.md Part 8)
+  | "READY_FOR_REDELIVERY"
+  | "CLIENT_ORDER_CANCELLED"
+  | "CLIENT_ORDER_CANCELLED_REFUND_EXISTS"
+  | "CLIENT_ORDER_CANCELLED_UNPAID"
+  | "CLIENT_ORDER_CANCELLED_RECORDED"
+  | "CLIENT_PAYMENT_REFUNDED";
 
 export interface ClientNotification {
   notificationID: number;

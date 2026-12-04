@@ -5,7 +5,7 @@
 // All of it is invented. It shows the shop at one moment, 2026-11-12 09:14, and agrees with itself:
 // the counters, the dashboard and every list are counted from these rows, never typed in.
 
-import type { Database, PickupList } from "./store";
+import type { Database } from "./store";
 import type {
   AuditLogRow,
   AuditTarget,
@@ -302,7 +302,6 @@ export function createSampleWorld(): Database {
     auditLog: [],
     securityLog: [],
     pickingScans: [],
-    pickupLists: [],
     logCleanup: null,
     session: null,
     exitNotice: null,
@@ -315,7 +314,7 @@ export function createSampleWorld(): Database {
     orderIdempotency: [],
     switches: { loseNextOrderAnswer: false },
     // Warehouse rows, filled by warehouseWorld.ts after the Client rows (WholeSystemUI addition)
-    warehouse: { lists: [], listItems: [], returns: [], stockMoves: [], notices: [], commands: [] },
+    warehouse: { returns: [], stockMoves: [], notices: [], commands: [] },
     // Delivery rows, filled by deliveryWorld.ts after the Warehouse rows (WholeSystemUI addition)
     delivery: emptyDeliveryRows(),
   };
@@ -1226,15 +1225,6 @@ export function createSampleWorld(): Database {
   const reversedTarget = db.pickingScans.find((s) => s.orderID === reversed.orderID && s.result === "ACCEPTED" && s.productSKU === reversed.productSKU)!;
   reversed.reason = `reverses scan ${reversedTarget.scanID}`;
 
-  // Pickup lists: claimed lists of the drivers who hold packages today
-  const lists: PickupList[] = [
-    { pickupListID: 1, claimedBy: "dl_driver_01", status: "CLAIMED" },
-    { pickupListID: 2, claimedBy: "dl_driver_03", status: "CLAIMED" },
-    { pickupListID: 3, claimedBy: "dl_driver_04", status: "CLAIMED" },
-    { pickupListID: 4, claimedBy: "dl_driver_02", status: "CLOSED" },
-  ];
-  db.pickupLists.push(...lists);
-
   buildAuditLog(db, user);
   buildSecurityLog(db);
 
@@ -1257,7 +1247,6 @@ export function createSampleWorld(): Database {
     audit: db.auditLog.length + 1,
     security: db.securityLog.length + 1,
     scan: db.pickingScans.length + 1,
-    pickupList: 5,
     testOrder: 1,
   };
   return db;
@@ -1291,12 +1280,12 @@ function buildAuditLog(db: Database, user: (name: string) => User): void {
   // Account changes
   add(T("2026-10-12 14:20"), "admin_main", "USER_PASSWORD_RESET", "USER", user("dl_driver_03").userID, null, { identityCheckMethod: "staff card shown in person" });
   add(T("2026-10-30 10:20"), "admin_second", "USER_UNLOCKED", "USER", user("wh_picker_01").userID, null, null);
-  add(T("2026-11-03 18:02"), "admin_main", "USER_DEACTIVATED", "USER", user("client_0457").userID, { accountStatus: "ACTIVE" }, { accountStatus: "INACTIVE", reason: "client asked to close the account", activePickingTaskCount: 0, openPickupListCount: 0, heldPackageCount: 0 });
-  add(T("2026-11-06 11:45"), "admin_second", "USER_BANNED", "USER", user("client_0470").userID, { accountStatus: "ACTIVE" }, { accountStatus: "BANNED", reason: "three chargebacks with stolen cards", activePickingTaskCount: 0, openPickupListCount: 0, heldPackageCount: 0 });
+  add(T("2026-11-03 18:02"), "admin_main", "USER_DEACTIVATED", "USER", user("client_0457").userID, { accountStatus: "ACTIVE" }, { accountStatus: "INACTIVE", reason: "client asked to close the account", activePickingTaskCount: 0, waitingPackageCount: 0, heldPackageCount: 0 });
+  add(T("2026-11-06 11:45"), "admin_second", "USER_BANNED", "USER", user("client_0470").userID, { accountStatus: "ACTIVE" }, { accountStatus: "BANNED", reason: "three chargebacks with stolen cards", activePickingTaskCount: 0, waitingPackageCount: 0, heldPackageCount: 0 });
   add(T("2026-11-11 15:30"), "admin_main", "USER_PASSWORD_RESET", "USER", user("client_0476").userID, null, { identityCheckMethod: "caller answered the account questions" });
   add(T("2026-11-11 17:20"), "admin_main", "USER_PASSWORD_RESET", "USER", user("wh_picker_04").userID, null, { identityCheckMethod: "staff card shown in person", note: "call 5550 0000 1234 if locked again" });
-  add(T("2026-11-11 17:45"), "admin_main", "USER_DEACTIVATED", "USER", user("wh_picker_05").userID, { accountStatus: "ACTIVE" }, { accountStatus: "INACTIVE", reason: "contract ended today", activePickingTaskCount: 1, openPickupListCount: 0, heldPackageCount: 0 });
-  add(T("2026-11-12 09:10"), "admin_main", "USER_BANNED", "USER", user("dl_driver_02").userID, { accountStatus: "ACTIVE" }, { accountStatus: "BANNED", reason: "kept the package of a failed delivery and stopped answering", activePickingTaskCount: 0, openPickupListCount: 0, heldPackageCount: 1 });
+  add(T("2026-11-11 17:45"), "admin_main", "USER_DEACTIVATED", "USER", user("wh_picker_05").userID, { accountStatus: "ACTIVE" }, { accountStatus: "INACTIVE", reason: "contract ended today", activePickingTaskCount: 1, waitingPackageCount: 0, heldPackageCount: 0 });
+  add(T("2026-11-12 09:10"), "admin_main", "USER_BANNED", "USER", user("dl_driver_02").userID, { accountStatus: "ACTIVE" }, { accountStatus: "BANNED", reason: "kept the package of a failed delivery and stopped answering", activePickingTaskCount: 0, waitingPackageCount: 0, heldPackageCount: 1 });
 
   // Decisions, read from the rows they changed
   for (const c of db.shortageCases) {

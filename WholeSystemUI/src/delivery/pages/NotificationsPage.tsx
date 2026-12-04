@@ -1,11 +1,11 @@
 // Notifications (list page, MASTER 11.2, 12.18 and 19.4): the notices to the worker (newest first, 20 a page, an
-// "Unread only" filter in the address), and the reviews of the worker's lists, deliveries and returns. The Delivery
-// backend has no request that marks a notice as read, so there is no "Mark as read" (migration Part 4).
+// "Unread only" filter in the address), each with the way to its work, and the deliveries an Admin reviews. The Delivery
+// backend has no request that marks a notice as read, so there is no "Mark as read".
 
 import { useEffect } from "react";
 import { useLocation } from "react-router";
 import { Bell, RefreshCw } from "lucide-react";
-import { AllClear, Button, EmptyState, Flag, Note, PageHeader, Slip, SlipHeader, SlipStrip, TextLink, TimeText } from "../../shared/components/ui";
+import { AllClear, Button, EmptyState, Note, PageHeader, Slip, SlipHeader, SlipStrip } from "../../shared/components/ui";
 import { NoticeList } from "../../shared/components/NoticeList";
 import { Pager } from "../../shared/components/Pager";
 import { CheckboxField } from "../../shared/components/form";
@@ -13,11 +13,40 @@ import { useDeliveryWorkspace } from "../lib/useDeliveryWorkspace";
 import { useListParams } from "../../shared/lib/useListParams";
 import { plural } from "../../shared/lib/format";
 import { LoadFailed, PageLoading } from "../components/PageStates";
-import { reviewLine } from "../lib/words";
+import { ReviewRows } from "../components/ReviewRows";
+import { onTheWayBack, packageIDOf } from "../lib/words";
 import { keepCodes } from "../../shared/lib/keepCodes";
+import type { Notice, Workspace } from "../api/types";
 
 const PAGE = 20;
-const TITLES: Record<string, string> = { DELIVERED: "Delivered", DELIVERY_FAILED: "Delivery failed", SHIPPED: "Shipped", GENERAL: "Notice" };
+const TITLES: Record<string, string> = {
+  DELIVERED: "Delivered",
+  DELIVERY_FAILED: "Delivery failed",
+  WORKER_PACKAGE_TO_COLLECT: "Package to collect",
+  WORKER_PACKAGE_MOVED: "Package moved",
+  WORKER_PACKAGE_WITH_YOU: "Package recorded with you",
+  WORKER_BRING_BACK: "Bring a package back",
+  WORKER_ORDER_CHANGED: "Order changed by an Admin",
+  WORKER_DELIVERY_ASSIGNED: "Delivery assigned to you",
+  WORKER_DELIVERY_REMOVED: "Delivery moved to another worker",
+};
+
+/** The notice in full, with the way to where its work is now. */
+function rowOf(n: Notice, ws: Workspace) {
+  const order = /\bORD-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/i.exec(n.message)?.[0];
+  const has = (rows: Array<{ orderReference: string }>) => rows.some((r) => r.orderReference === order);
+  const id = order && packageIDOf(ws, order);
+  const link = !id
+    ? null
+    : has(ws.toCollect)
+      ? { to: "/delivery/collect", label: "Open collect" }
+      : has(onTheWayBack(ws))
+        ? { to: "/delivery/returns", label: "Open returns" }
+        : { to: `/delivery/deliveries/${order}`, label: `Open package ${id}` };
+  // Somebody else collects it now, or its picking was cancelled: this saves a walk to the shelf.
+  const gone = n.type === "WORKER_PACKAGE_TO_COLLECT" && !link;
+  return { id: n.id, title: TITLES[n.type] ?? "Notice", text: keepCodes(gone ? `${n.message} It no longer waits for you.` : n.message), time: n.createdAt, isRead: n.read, link };
+}
 
 export function NotificationsPage() {
   const workspace = useDeliveryWorkspace();
@@ -38,7 +67,7 @@ export function NotificationsPage() {
   const shown = ws.notifications.filter((n) => values.show !== "unread" || !n.read);
   const pageCount = Math.max(1, Math.ceil(shown.length / PAGE));
   const page = Math.min(pageCount, Math.max(1, Number(values.page) || 1));
-  const reviews = ws.reviewQueue.map((r) => ({ r, line: reviewLine(r, ws) }));
+  const reviews = ws.reviewQueue;
 
   return (
     <>
@@ -71,10 +100,7 @@ export function NotificationsPage() {
           ) : (
             <NoticeList
               label="Notices"
-              rows={shown.slice((page - 1) * PAGE, page * PAGE).map((n) => {
-                const order = /\bORD-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/i.exec(n.message)?.[0] ?? null;
-                return { id: n.id, title: TITLES[n.type] ?? "Notice", text: keepCodes(n.message), time: n.createdAt, isRead: n.read, link: order ? { to: `/delivery/deliveries/${order}`, label: `Open order ${order}` } : null };
-              })}
+              rows={shown.slice((page - 1) * PAGE, page * PAGE).map((n) => rowOf(n, ws))}
             />
           )}
           {pageCount > 1 && <Pager page={page} pageCount={pageCount} onPage={(n) => set({ page: String(n) })} label="Pages of notices" />}
@@ -83,25 +109,9 @@ export function NotificationsPage() {
         <Slip labelledBy="reviewsTitle" id="reviews" className="scroll-mt-20">
           <SlipHeader title="Reviews" titleID="reviewsTitle" count={reviews.length} />
           {reviews.length === 0 ? (
-            <AllClear title="All clear">No list, delivery or return of yours waits for a review.</AllClear>
+            <AllClear title="All clear">No delivery of yours failed more than once.</AllClear>
           ) : (
-            <ul className="divide-y divide-line">
-              {reviews.map(({ r, line }) => (
-                <li key={r.id} className="px-4 py-3.5 md:px-5">
-                  <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
-                    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="font-semibold">{line.title}</span>
-                      <Flag family={line.flag.family}>{line.flag.label}</Flag>
-                    </p>
-                    <TimeText time={r.createdAt} className="text-small text-ink-muted" />
-                  </div>
-                  <p className="mt-0.5 text-ink-muted">{line.text}</p>
-                  <TextLink to={line.to} className="mt-2 inline-block">
-                    {line.linkLabel}
-                  </TextLink>
-                </li>
-              ))}
-            </ul>
+            <ReviewRows reviews={reviews} workspace={ws} />
           )}
         </Slip>
       </div>

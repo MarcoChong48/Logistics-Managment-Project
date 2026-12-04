@@ -1,66 +1,52 @@
-// The Warehouse API. Each function of Part 1 is one Spring Boot endpoint of the Warehouse Worker
-// (method and path in its comment, from WarehouseController.java and WarehousePickupListController.java),
-// answers with the same fields, and follows the same rules (WarehousePickingService.java,
-// WarehouseOrderService.java, WarehousePickupListService.java). Part 2 holds the agreed Warehouse functions of
-// PROJECT_DETAILS that the live backend does not have yet: they work here and are marked GAP in the migration
-// file. Pages never touch the sample world directly: they read and act only through this file.
+// The Warehouse API. Each function is one Spring Boot endpoint of the Warehouse Worker (method and path in its comment; W
+// numbers as in BACKEND_CHANGES_FOR_CODEX.md 6.1), answers with the same fields, and follows the same rules. What packing, a
+// return check, Cancel picking and the stock actions change is in src/sample/fulfilment.ts, which every role shares. Pages never
+// touch the sample world directly: they read and act only through this file.
 
 import { commit, db, nextID, respond } from "../../sample/store";
-import type { DeliveryPackage, Order, OrderItem, PickingTask as TaskRow, Product, User } from "../../sample/types";
-import { listCodeFor, workerNoticeMessage, type PickupListItem, type PickupListRow } from "../../sample/warehouseWorld";
+import type { Order, OrderItem, PickingTask as TaskRow, Product, User } from "../../sample/types";
+import { assignWaitingPackages, cancelPicking as cancelOrderPicking, checkReturn as checkOrderReturn, moveStock, packageOf, packOrder, waitsForCollection, type StockChange } from "../../sample/fulfilment";
+import type { ReturnReceipt } from "../../sample/warehouseWorld";
 import { noticeMessage } from "../../sample/clientWorld";
 import { restartSessionTimer } from "../../shared/session";
 import { now, startOfToday } from "../../shared/lib/clock";
-import { TIME } from "../../shared/lib/format";
+import { plural, TIME } from "../../shared/lib/format";
 import { displayCode, hidePrivateValue } from "../../shared/lib/privacy";
 import { fail, ok, type ActionResult } from "../../shared/lib/result";
+import { statusLook } from "../../shared/lib/status";
 import { WAREHOUSE_LIVE } from "../../shared/liveMode";
 import { liveWarehouse } from "./live";
 import type {
   Activity,
   ActivityRow,
-  CollectionProblem,
+  BrokenReason,
+  CancelPickingInput,
+  CheckReturnAnswer,
+  CheckReturnInput,
   NewOrderRow,
   Notices,
   OrderList,
-  OrderPickupList,
   OrderRow,
   OrderView,
+  PackingEvent,
+  PackingView,
+  PickingFailure,
   PickingTask,
-  PickupListView,
-  PickupWork,
-  ReadyPackage,
-  ReturnCheckInput,
+  ReadyPackages,
+  ReturnLine,
   ReturnRow,
+  Returns,
   ScanAnswerData,
-  ShortageView,
+  StockAnswer,
+  StockHistory,
+  StockList,
+  StockMove,
   StockRow,
   Summary,
   TaskLine,
   WarehouseResourceId,
   WarehouseWork,
 } from "./types";
-
-/**
- * Which agreed functions this API can do. The stand-in does them all; the live adapter sets the GAP ones to
- * false until their endpoints exist, and the pages then block their buttons with NOT_CONNECTED.
- */
-export const connected = {
-  reportShortage: !WAREHOUSE_LIVE,
-  resolveShortage: !WAREHOUSE_LIVE,
-  pickupListsPage: !WAREHOUSE_LIVE,
-  multiPackageLists: !WAREHOUSE_LIVE,
-  collectionProblems: !WAREHOUSE_LIVE,
-  returns: !WAREHOUSE_LIVE,
-  stock: !WAREHOUSE_LIVE,
-  shortageInRows: true,
-};
-
-export const NOT_CONNECTED = "This is not connected to the live system yet.";
-
-function notConnected<T>(): Promise<ActionResult<T>> {
-  return Promise.resolve(fail(NOT_CONNECTED, { code: "WAREHOUSE_NOT_CONNECTED" }));
-}
 
 // ----- session, requests and common reads --------------------------------------------------------------------
 
@@ -96,7 +82,6 @@ const NEW_ORDER_DAYS = 7;
 
 const productOf = (id: number): Product => db.products.find((p) => p.productID === id)!;
 const itemsOf = (o: Order): OrderItem[] => db.orderItems.filter((i) => i.orderID === o.orderID).sort((a, b) => a.orderItemID - b.orderItemID);
-const packageOf = (o: Order): DeliveryPackage | null => db.packages.find((p) => p.orderID === o.orderID) ?? null;
 const orderOfID = (id: number): Order => db.orders.find((o) => o.orderID === id)!;
 const taskOf = (o: Order): TaskRow | null =>
   db.pickingTasks.filter((t) => t.orderID === o.orderID && t.taskStatus !== "CANCELLED").at(-1) ?? null;
@@ -156,7 +141,15 @@ const isAvailable = (s: TaskState) => s.order.orderStatus === "READY_FOR_PICKING
 const isMineActive = (s: TaskState, me: string) => s.order.orderStatus === "PICKING" && s.task?.taskStatus === "IN_PROGRESS" && s.openWorker === me;
 const isOwnPacked = (s: TaskState, me: string) => s.openWorker === null && s.lastWorker === me && s.task?.taskStatus === "PACKED";
 
+/** An Admin changed the order behind an open page, so the next action says so (contract 5.6). */
+function changedByAdmin(o: Order): ActionResult<never> | null {
+  if (!o.adminStatus || o.adminStatus !== o.orderStatus) return null;
+  return fail(`An Admin changed order ${o.orderReference} to ${statusLook(o.orderStatus).label}.`, { status: 409, code: "WAREHOUSE_ORDER_CHANGED" });
+}
+
 function refuseChange(s: TaskState, me: string): ActionResult<never> {
+  const changed = changedByAdmin(s.order);
+  if (changed) return changed;
   if (s.openWorker !== null && s.openWorker !== me) return fail(`Order ${s.order.orderReference} is being picked by another worker.`, { status: 403, code: "WAREHOUSE_TASK_NOT_YOURS" });
   return fail(`Order ${s.order.orderReference} is not open for picking.`, { status: 409, code: "WAREHOUSE_TASK_CLOSED" });
 }
@@ -167,26 +160,61 @@ const linesOf = (o: Order): TaskLine[] =>
     return { orderItemID: i.orderItemID, sku: p.SKU, productName: p.name, orderedQuantity: i.quantity, pickedQuantity: i.pickedQuantity };
   });
 
-function shortageViews(o: Order): ShortageView[] {
-  return db.shortageCases
-    .filter((c) => c.orderID === o.orderID)
-    .sort((a, b) => a.reportedTime - b.reportedTime)
-    .map((c) => {
-      const p = productOf(c.productID);
-      return {
-        shortageCaseID: c.shortageCaseID,
-        sku: p.SKU,
-        productName: p.name,
-        missingQuantity: c.missingQuantity,
-        orderedQuantity: c.orderedQuantity,
-        caseStatus: c.caseStatus,
-        reportedBy: c.reportedBy,
-        reportedTime: c.reportedTime,
-        note: hidePrivateValue(c.note),
-        decision: c.decision,
-        decidedTime: c.decidedTime,
-      };
+const returnLines = (o: Order, r: ReturnReceipt): ReturnLine[] =>
+  itemsOf(o).map((i) => {
+    const p = productOf(i.productID);
+    const check = r.lines?.find((l) => l.productID === i.productID);
+    return { orderItemID: i.orderItemID, sku: p.SKU, productName: p.name, quantity: i.quantity, goodUnits: check ? check.received - check.damaged : null, brokenUnits: check?.damaged ?? null, missingUnits: check ? check.expected - check.received : null };
+  });
+
+const returnsOf = (o: Order) => db.warehouse.returns.filter((r) => r.orderID === o.orderID);
+const CUSTODY_EVENT: Record<string, PackingEvent["kind"]> = { "Package event: Picked up.": "COLLECTED", "Package event: Return requested.": "HANDED_BACK", "Package event: Return received.": "RETURN_CHECKED" };
+
+/** Everything that happened to the package since it was packed. */
+function packingView(o: Order): PackingView | null {
+  const pkg = packageOf(db, o);
+  const task = taskOf(o);
+  if (!pkg || !task?.packedTime) return null;
+  const packed = task.packedTime;
+  const eventList = db.events
+    .filter((e) => e.orderID === o.orderID && e.time >= packed && CUSTODY_EVENT[e.text])
+    .sort((a, b) => a.time - b.time)
+    .map((e) => {
+      const kind = CUSTODY_EVENT[e.text];
+      const row = returnsOf(o).find((r) => r.reportedTime === e.time);
+      return { kind, time: e.time, username: e.actor, reason: kind === "HANDED_BACK" ? hidePrivateValue(row?.reason ?? null) : null };
     });
+  const waits = waitsForCollection(o);
+  const check = returnsOf(o).filter((r) => r.status === "RECEIVED" && r.result && (r.receivedTime ?? 0) >= packed).at(-1);
+  return {
+    packageID: String(pkg.packageID),
+    packageCode: pkg.packageCode,
+    packedBy: lastAssignment(task)?.workerUsername ?? null,
+    packedTime: packed,
+    isRedelivery: eventList.some((e) => e.kind === "COLLECTED"),
+    waitsForCollection: waits,
+    readyTime: waits ? (pkg.readySince ?? null) : null,
+    assignedDeliveryWorker: pkg.assignedTo ?? null,
+    assignedTime: pkg.assignedTime ?? null,
+    heldBy: pkg.location === "DELIVERY" ? pkg.heldBy : null,
+    eventList,
+    returnCheck: check ? { result: check.result!, checkedBy: check.receivedBy!, checkedTime: check.receivedTime!, note: hidePrivateValue(check.note), lineList: returnLines(o, check) } : null,
+  };
+}
+
+function failureView(o: Order): PickingFailure | null {
+  const failure = o.orderStatus === "PICKING_FAILED" ? taskOf(o)?.failure : null;
+  if (!failure) return null;
+  const lineList = failure.units.map((u) => {
+    const line = linesOf(o).find((l) => l.orderItemID === u.orderItemID)!;
+    return { orderItemID: u.orderItemID, sku: line.sku, productName: line.productName, units: u.units };
+  });
+  return { reason: failure.reason, note: hidePrivateValue(failure.note), failedBy: failure.failedBy, failedTime: failure.failedTime, lineList };
+}
+
+function canCancelPicking(s: TaskState, me: string): boolean {
+  if (s.order.orderStatus === "READY_FOR_PICKING") return s.openWorker === null;
+  return s.order.orderStatus === "PICKING" ? isMineActive(s, me) : waitsForCollection(s.order);
 }
 
 function taskView(o: Order, me: string): PickingTask {
@@ -200,34 +228,38 @@ function taskView(o: Order, me: string): PickingTask {
   return {
     orderReference: o.orderReference,
     orderStatus: o.orderStatus,
-    taskStatus: !s.task || s.task.startedTime === null ? "PENDING" : s.task.taskStatus,
+    taskStatus: s.task?.taskStatus === "FAILED" ? "FAILED" : !s.task || s.task.startedTime === null ? "PENDING" : (s.task.taskStatus as "PACKED"),
     assignedUsername: s.openWorker ?? s.lastWorker,
     isMine: s.openWorker === me || (s.openWorker === null && s.lastWorker === me),
     canScan: isAvailable(s) || mineActive,
     canConfirmPacking: mineActive && complete && !hasOpenShortage,
+    canCancelPicking: canCancelPicking(s, me),
     hasOpenShortage,
     startTime: s.task?.startedTime ?? null,
     confirmPackingTime: s.task?.packedTime ?? null,
     lineList: lines,
-    shortageCases: shortageViews(o),
+    packing: packingView(o),
+    pickingFailure: failureView(o),
     reassigned,
   };
 }
 
-// ----- saved picking commands (WarehousePickingCommands) and the lost-answer switch ---------------------------
+// ----- saved changes (WarehousePickingCommands, warehouse_command) and the lost-answer switch ------------------------
 
-function command<T>(o: Order, me: string, requestId: string | undefined, payload: unknown[], work: () => ActionResult<T>): ActionResult<T> {
+/** One saved result per worker, target and request ID. A refusal changes nothing, so it is not saved and may be sent again. */
+function command<T>(me: string, target: string, requestId: string | undefined, payload: unknown[], work: () => ActionResult<T>): ActionResult<T> {
   if (!requestId) return fail("Provide a request ID before modifying picking.", { status: 400, code: "WAREHOUSE_REQUEST_ID_REQUIRED" });
+  const key = `${me}:${target}:${requestId}`;
   const payloadKey = JSON.stringify(payload);
-  const saved = db.warehouse.commands.find((c) => c.orderID === o.orderID && c.worker === me && c.requestId === requestId);
+  const saved = db.warehouse.commands.find((c) => c.key === key);
   if (saved) {
     if (saved.payloadKey !== payloadKey) return fail("This request ID was already used for a different picking change.", { status: 409, code: "WAREHOUSE_REQUEST_ID_REUSED" });
     return saved.result as ActionResult<T>;
   }
   const result = work();
-  // Only a recorded change is saved (a refusal changes nothing and may be sent again).
-  if (result.ok) db.warehouse.commands.push({ orderID: o.orderID, worker: me, requestId, payloadKey, result: result as ActionResult<unknown> });
-  return result;
+  if (!result.ok) return result;
+  db.warehouse.commands.push({ key, payloadKey, result: result as ActionResult<unknown> });
+  return maybeLose(result);
 }
 
 /** When the Test tools switch is on, the change above is saved but its answer never reaches the page. */
@@ -237,9 +269,7 @@ function maybeLose<T>(result: ActionResult<T>): ActionResult<T> {
   return fail("The answer did not arrive.", { status: 0, code: "ANSWER_LOST" });
 }
 
-// =============================================================================================================
-// Part 1. Live endpoints
-// =============================================================================================================
+// ----- orders, lists and the picking task ------------------------------------------------------------------------
 
 /** GET /api/warehouse/summary */
 export function readSummary(): Promise<ActionResult<Summary>> {
@@ -315,7 +345,9 @@ export function readOrderHistory(): Promise<ActionResult<OrderList>> {
   });
 }
 
-/** GET /api/warehouse/orders/{orderReference}: items and milestones (without who did them). */
+const PACKED_STATUSES: string[] = ["READY_FOR_PICKUP", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERY_FAILED", "AWAITING_WAREHOUSE", "READY_FOR_REDELIVERY", "RETURN_DAMAGED"];
+
+/** W12 GET /api/warehouse/orders/{orderReference}: items and milestones (without who did them). */
 export function readOrder(reference: string): Promise<ActionResult<OrderView>> {
   if (WAREHOUSE_LIVE) return liveWarehouse.readOrder(reference);
   return read(() => {
@@ -327,24 +359,34 @@ export function readOrder(reference: string): Promise<ActionResult<OrderView>> {
     if (ready) timeline.push({ time: ready, orderReference: o.orderReference, kind: "READY_FOR_PICKING", text: "Order ready for picking." });
     if (task?.startedTime) timeline.push({ time: task.startedTime, orderReference: o.orderReference, kind: "PICKING_STARTED", text: "Picking started." });
     if (task?.packedTime) timeline.push({ time: task.packedTime, orderReference: o.orderReference, kind: "PACKED", text: "Packing confirmed. Order ready for delivery pickup." });
+    for (const e of db.events.filter((x) => x.orderID === o.orderID)) {
+      const kind = e.text === "Picking cancelled." ? "PICKING_FAILED" : CUSTODY_EVENT[e.text];
+      if (!kind) continue;
+      const bad = returnsOf(o).find((r) => r.receivedTime === e.time)?.discrepancy;
+      const text = { PICKING_FAILED: "Picking cancelled.", COLLECTED: "Collected for delivery.", HANDED_BACK: "Handed back to the warehouse.", RETURN_CHECKED: bad ? "Return checked: items broken or missing." : "Return checked: all items good." }[kind];
+      timeline.push({ time: e.time, orderReference: o.orderReference, kind, text });
+    }
+    for (const a of db.attempts.filter((x) => x.orderID === o.orderID && x.outcome === "DELIVERED" && x.endedTime)) timeline.push({ time: a.endedTime!, orderReference: o.orderReference, kind: "DELIVERED", text: "Delivered." });
     timeline.sort((a, b) => a.time - b.time);
-    return ok("", { orderReference: o.orderReference, orderStatus: o.orderStatus, createdTime: o.createdTime, lineList: linesOf(o), timelineRowList: timeline });
+    const canViewPacking = PACKED_STATUSES.includes(o.orderStatus) || (o.orderStatus === "PICKING_FAILED" && Boolean(task?.packedTime));
+    return ok("", { orderReference: o.orderReference, orderStatus: o.orderStatus, createdTime: o.createdTime, lineList: linesOf(o), timelineRowList: timeline, canViewPacking });
   });
 }
 
-/** GET /api/warehouse/orders/{orderReference}/picking-task: another worker's active task is refused. */
+/** W13 GET /api/warehouse/orders/{orderReference}/picking-task: refused while another worker picks it, and once it is over. */
 export function readPickingTask(reference: string): Promise<ActionResult<PickingTask>> {
   if (WAREHOUSE_LIVE) return liveWarehouse.readPickingTask(reference);
   return read((user) => {
     const o = findOrder(reference);
     if (!o) return notFound(reference);
     const s = stateOf(o);
-    if (!(isAvailable(s) || isMineActive(s, user.username) || isOwnPacked(s, user.username))) return refuseChange(s, user.username);
+    if (o.orderStatus === "DELIVERED" || o.orderStatus === "CANCELLED" || (o.orderStatus === "PICKING" && s.openWorker !== user.username)) return refuseChange(s, user.username);
+    assignWaitingPackages(db, now());
     return ok("", taskView(o, user.username));
   });
 }
 
-/** POST /api/warehouse/orders/{orderReference}/picking-task/scans { scannedIdentifier, requestId } */
+/** W14 POST /api/warehouse/orders/{orderReference}/picking-task/scans { scannedIdentifier, requestId } */
 export function recordScan(reference: string, scannedIdentifier: string, requestId: string): Promise<ActionResult<ScanAnswerData>> {
   if (WAREHOUSE_LIVE) return liveWarehouse.recordScan(reference, scannedIdentifier, requestId);
   return change((user) => {
@@ -353,35 +395,33 @@ export function recordScan(reference: string, scannedIdentifier: string, request
     const o = findOrder(reference);
     if (!o) return notFound(reference);
     const stored = scannedIdentifier.slice(0, 160);
-    return maybeLose(
-      command(o, me, requestId, ["scan", scannedIdentifier], () => {
-        const s = stateOf(o);
-        const available = isAvailable(s);
-        if (!available && !isMineActive(s, me)) return refuseChange(s, me);
-        if (!acceptedPaymentTime(o)) return fail("Picking and packing require an accepted payment and matching held reservations.", { status: 409, code: "WAREHOUSE_PAYMENT_OR_HOLDS_UNRESOLVED" });
-        const item = itemsOf(o).find((i) => productOf(i.productID).SKU === scannedIdentifier);
-        const scan = (result: "ACCEPTED" | "REJECTED", sku: string | null, reason: string | null) =>
-          db.pickingScans.push({ scanID: nextID("scan"), time: now(), orderID: o.orderID, workerUsername: me, scannedText: stored, productSKU: sku, result, reason, originalScanID: null });
-        if (!item) {
-          const quoted = displayCode(stored);
-          scan("REJECTED", null, `Wrong product. ${quoted} is not on this order. No unit was added.`);
-          return ok(`${quoted} is not on this order. Check the product label.`, { result: "REJECTED" as const, message: `${quoted} is not on this order. Check the product label.`, task: taskView(o, me) });
-        }
-        const p = productOf(item.productID);
-        if (item.pickedQuantity >= item.quantity) {
-          scan("REJECTED", p.SKU, `Extra unit. All ${item.quantity} units of ${p.SKU} ${p.name} were already picked. No unit was added.`);
-          const message = `${p.SKU}: all ordered units have already been picked.`;
-          return ok(message, { result: "REJECTED" as const, message, task: taskView(o, me) });
-        }
-        if (available) startPicking(o, me);
-        scan("ACCEPTED", p.SKU, null);
-        item.pickedQuantity += 1;
-        const task = taskView(o, me);
-        const complete = task.lineList.every((l) => l.pickedQuantity === l.orderedQuantity);
-        const message = `Picked 1 unit of ${p.SKU}. ${item.pickedQuantity} of ${item.quantity} picked for this item.${complete ? " All units picked." : ""}`;
-        return ok(message, { result: "ACCEPTED" as const, message, task });
-      }),
-    );
+    return command(me, o.orderReference, requestId, ["scan", scannedIdentifier], () => {
+      const s = stateOf(o);
+      const available = isAvailable(s);
+      if (!available && !isMineActive(s, me)) return refuseChange(s, me);
+      if (!acceptedPaymentTime(o)) return fail("Picking and packing require an accepted payment and matching held reservations.", { status: 409, code: "WAREHOUSE_PAYMENT_OR_HOLDS_UNRESOLVED" });
+      const item = itemsOf(o).find((i) => productOf(i.productID).SKU === scannedIdentifier);
+      const scan = (result: "ACCEPTED" | "REJECTED", sku: string | null, reason: string | null) =>
+        db.pickingScans.push({ scanID: nextID("scan"), time: now(), orderID: o.orderID, workerUsername: me, scannedText: stored, productSKU: sku, result, reason, originalScanID: null });
+      if (!item) {
+        const quoted = displayCode(stored);
+        scan("REJECTED", null, `Wrong product. ${quoted} is not on this order. No unit was added.`);
+        return ok(`${quoted} is not on this order. Check the product label.`, { result: "REJECTED" as const, message: `${quoted} is not on this order. Check the product label.`, task: taskView(o, me) });
+      }
+      const p = productOf(item.productID);
+      if (item.pickedQuantity >= item.quantity) {
+        scan("REJECTED", p.SKU, `Extra unit. All ${item.quantity} units of ${p.SKU} ${p.name} were already picked. No unit was added.`);
+        const message = `${p.SKU}: all ordered units have already been picked.`;
+        return ok(message, { result: "REJECTED" as const, message, task: taskView(o, me) });
+      }
+      if (available) startPicking(o, me);
+      scan("ACCEPTED", p.SKU, null);
+      item.pickedQuantity += 1;
+      const task = taskView(o, me);
+      const complete = task.lineList.every((l) => l.pickedQuantity === l.orderedQuantity);
+      const message = `Picked 1 unit of ${p.SKU}. ${item.pickedQuantity} of ${item.quantity} picked for this item.${complete ? " All units picked." : ""}`;
+      return ok(message, { result: "ACCEPTED" as const, message, task });
+    });
   }, 220);
 }
 
@@ -402,7 +442,7 @@ function startPicking(o: Order, me: string) {
   audit(me, "PICKING_STARTED", "PICKING_TASK", task.pickingTaskID, { orderStatus: "READY_FOR_PICKING", taskStatus: "PENDING" }, { orderStatus: "PICKING", taskStatus: "IN_PROGRESS" });
 }
 
-/** POST /api/warehouse/orders/{ref}/picking-task/items/{orderItemID}/picked-quantity { pickedQuantity, reason, requestId } */
+/** W15 POST /api/warehouse/orders/{ref}/picking-task/items/{orderItemID}/picked-quantity { pickedQuantity, reason, requestId } */
 export function lowerPickedQuantity(reference: string, orderItemID: WarehouseResourceId, pickedQuantity: number, reason: string, requestId: string): Promise<ActionResult<ScanAnswerData>> {
   if (WAREHOUSE_LIVE) return liveWarehouse.lowerPickedQuantity(reference, orderItemID, pickedQuantity, reason, requestId);
   return change((user) => {
@@ -412,31 +452,29 @@ export function lowerPickedQuantity(reference: string, orderItemID: WarehouseRes
     if (!why || why.length > 300) return fail("Give a reversal reason of up to 300 characters.", { status: 400, code: "WAREHOUSE_REVERSAL_REASON_INVALID", field: "reason" });
     const o = findOrder(reference);
     if (!o) return notFound(reference);
-    return maybeLose(
-      command(o, me, requestId, ["reverse", orderItemID, pickedQuantity, why], () => {
-        const s = stateOf(o);
-        if (!isMineActive(s, me)) return refuseChange(s, me);
-        const item = itemsOf(o).find((i) => String(i.orderItemID) === String(orderItemID));
-        if (!item) return fail(`This item is not on order ${o.orderReference}.`, { status: 404, code: "WAREHOUSE_ITEM_NOT_FOUND" });
-        if (pickedQuantity < 0 || pickedQuantity >= item.pickedQuantity) return fail(`Choose a quantity lower than the ${item.pickedQuantity} already picked.`, { status: 400, code: "WAREHOUSE_PICKED_QUANTITY_INVALID", field: "quantity" });
-        const p = productOf(item.productID);
-        const reversedIDs = new Set(db.pickingScans.filter((r) => r.result === "REVERSED" && r.originalScanID).map((r) => r.originalScanID));
-        const accepted = db.pickingScans
-          .filter((r) => r.orderID === o.orderID && r.result === "ACCEPTED" && r.productSKU === p.SKU && !reversedIDs.has(r.scanID))
-          .sort((a, b) => b.time - a.time || b.scanID - a.scanID);
-        const count = item.pickedQuantity - pickedQuantity;
-        for (const original of accepted.slice(0, count)) {
-          db.pickingScans.push({ scanID: nextID("scan"), time: now(), orderID: o.orderID, workerUsername: me, scannedText: p.SKU, productSKU: p.SKU, result: "REVERSED", reason: why, originalScanID: original.scanID });
-        }
-        audit(me, "PICKED_QUANTITY_LOWERED", "PICKING_TASK", s.task?.pickingTaskID ?? 0, { orderItemID, pickedQuantity: item.pickedQuantity }, { orderItemID, pickedQuantity });
-        item.pickedQuantity = pickedQuantity;
-        return ok("Picked quantity updated.", { result: "REVERSED" as const, message: "Picked quantity updated.", task: taskView(o, me) });
-      }),
-    );
+    return command(me, o.orderReference, requestId, ["reverse", orderItemID, pickedQuantity, why], () => {
+      const s = stateOf(o);
+      if (!isMineActive(s, me)) return refuseChange(s, me);
+      const item = itemsOf(o).find((i) => String(i.orderItemID) === String(orderItemID));
+      if (!item) return fail(`This item is not on order ${o.orderReference}.`, { status: 404, code: "WAREHOUSE_ITEM_NOT_FOUND" });
+      if (pickedQuantity < 0 || pickedQuantity >= item.pickedQuantity) return fail(`Choose a quantity lower than the ${item.pickedQuantity} already picked.`, { status: 400, code: "WAREHOUSE_PICKED_QUANTITY_INVALID", field: "quantity" });
+      const p = productOf(item.productID);
+      const reversedIDs = new Set(db.pickingScans.filter((r) => r.result === "REVERSED" && r.originalScanID).map((r) => r.originalScanID));
+      const accepted = db.pickingScans
+        .filter((r) => r.orderID === o.orderID && r.result === "ACCEPTED" && r.productSKU === p.SKU && !reversedIDs.has(r.scanID))
+        .sort((a, b) => b.time - a.time || b.scanID - a.scanID);
+      const count = item.pickedQuantity - pickedQuantity;
+      for (const original of accepted.slice(0, count)) {
+        db.pickingScans.push({ scanID: nextID("scan"), time: now(), orderID: o.orderID, workerUsername: me, scannedText: p.SKU, productSKU: p.SKU, result: "REVERSED", reason: why, originalScanID: original.scanID });
+      }
+      audit(me, "PICKED_QUANTITY_LOWERED", "PICKING_TASK", s.task?.pickingTaskID ?? 0, { orderItemID, pickedQuantity: item.pickedQuantity }, { orderItemID, pickedQuantity });
+      item.pickedQuantity = pickedQuantity;
+      return ok("Picked quantity updated.", { result: "REVERSED" as const, message: "Picked quantity updated.", task: taskView(o, me) });
+    });
   }, 260);
 }
 
-/** POST /api/warehouse/orders/{ref}/picking-task/confirm-packing (no request ID: a second call answers "already confirmed"). */
+/** W16 POST /api/warehouse/orders/{ref}/picking-task/confirm-packing (no request ID: a second call answers "already confirmed"). */
 export function confirmPacking(reference: string): Promise<ActionResult<ScanAnswerData>> {
   if (WAREHOUSE_LIVE) return liveWarehouse.confirmPacking(reference);
   return change((user) => {
@@ -450,18 +488,52 @@ export function confirmPacking(reference: string): Promise<ActionResult<ScanAnsw
     const items = itemsOf(o);
     if (items.length === 0 || items.some((i) => i.pickedQuantity !== i.quantity)) return fail("Confirmation requires every ordered unit to be picked.", { status: 409, code: "WAREHOUSE_PICKING_INCOMPLETE" });
     if (openShortages(o).length > 0) return fail("A shortage case for this order is waiting for an Admin decision.", { status: 409, code: "WAREHOUSE_SHORTAGE_OPEN" });
-    if (packageOf(o)) return fail(`Order ${o.orderReference} already has a package.`, { status: 409, code: "WAREHOUSE_PACKAGE_EXISTS" });
+    if (packageOf(db, o)) return fail(`Order ${o.orderReference} already has a package.`, { status: 409, code: "WAREHOUSE_PACKAGE_EXISTS" });
     const task = s.task!;
     task.taskStatus = "PACKED";
     task.packedTime = now();
     const open = openAssignment(task);
     if (open) open.endedTime = now();
-    db.packages.push({ packageID: nextID("package"), packageCode: `PKG-${o.orderReference.slice(4)}`, orderID: o.orderID, location: "WAREHOUSE", heldBy: null, responsibleWorker: null, lastReassignedTime: null, lastReassignedBy: null, returnedTime: null, lastReminderTime: null });
-    o.orderStatus = "READY_FOR_PICKUP";
+    packOrder(db, o, now());
     event(o, "Packing confirmed.", me);
     audit(me, "PACKING_CONFIRMED", "PICKING_TASK", task.pickingTaskID, { orderStatus: "PICKING", taskStatus: "IN_PROGRESS" }, { orderStatus: "READY_FOR_PICKUP", taskStatus: "PACKED", custodyStatus: "WAREHOUSE" });
     const message = `Packing confirmed for order ${o.orderReference}.`;
     return maybeLose(ok(message, { result: "PACKED" as const, message, task: taskView(o, me) }));
+  }, 360);
+}
+
+const CANCEL_REASONS = ["ITEMS_DAMAGED", "ITEMS_MISSING", "OTHER"];
+
+/** W2 POST /api/warehouse/orders/{ref}/picking-task/cancel { reason, note, lines, requestId } */
+export function cancelPicking(reference: string, input: CancelPickingInput, requestId: string): Promise<ActionResult<ScanAnswerData>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.cancelPicking(reference, input, requestId);
+  return change((user) => {
+    const me = user.username;
+    const o = findOrder(reference);
+    if (!o) return notFound(reference);
+    return command(me, o.orderReference, requestId, ["cancel", input], () => {
+      const s = stateOf(o);
+      if (!canCancelPicking(s, me)) {
+        if (o.orderStatus === "PICKING") return refuseChange(s, me);
+        return changedByAdmin(o) ?? fail(`Picking of order ${o.orderReference} can no longer be cancelled.`, { status: 409, code: "WAREHOUSE_CANCEL_NOT_ALLOWED" });
+      }
+      const note = input.note.trim();
+      if (!CANCEL_REASONS.includes(input.reason)) return fail("Choose Items damaged, Items missing or Other.", { status: 400, code: "WAREHOUSE_CANCEL_REASON_INVALID", field: "reason" });
+      if (input.reason === "OTHER" && (note.length < 5 || note.length > 600)) return fail("Write a note of 5 to 600 characters.", { status: 400, code: "WAREHOUSE_CANCEL_NOTE_INVALID", field: "note" });
+      if (note.length > 600) return fail("Use at most 600 characters.", { status: 400, code: "WAREHOUSE_CANCEL_NOTE_INVALID", field: "note" });
+      const units = [];
+      for (const line of input.lines) {
+        const item = itemsOf(o).find((i) => String(i.orderItemID) === String(line.orderItemID));
+        if (!item) return fail(`This item is not on order ${o.orderReference}.`, { status: 404, code: "WAREHOUSE_ITEM_NOT_FOUND" });
+        if (!Number.isInteger(line.units) || line.units < 0 || line.units > item.quantity) return fail(`Enter 0 to ${item.quantity} units of ${productOf(item.productID).SKU}.`, { status: 400, code: "WAREHOUSE_CANCEL_UNITS_INVALID", field: "units" });
+        units.push({ orderItemID: item.orderItemID, units: line.units });
+      }
+      if (input.reason !== "OTHER" && units.every((u) => u.units === 0)) return fail("Enter at least one damaged or missing unit.", { status: 400, code: "WAREHOUSE_CANCEL_UNITS_INVALID", field: "units" });
+      cancelOrderPicking(db, o, { reason: input.reason, note: note || null, units }, me, now());
+      audit(me, "PICKING_CANCELLED", "ORDER", o.orderID, null, { reason: input.reason, units });
+      const message = `Picking of order ${o.orderReference} is cancelled. An Admin refunds and cancels the order.`;
+      return ok(message, { result: "FAILED" as const, message, task: taskView(o, me) });
+    });
   }, 360);
 }
 
@@ -470,78 +542,10 @@ export function readPackage(reference: string): Promise<ActionResult<{ packageQr
   if (WAREHOUSE_LIVE) return liveWarehouse.readPackage(reference);
   return read(() => {
     const o = findOrder(reference);
-    const pkg = o ? packageOf(o) : null;
+    const pkg = o ? packageOf(db, o) : null;
     const task = o ? taskOf(o) : null;
     if (!o || !pkg || task?.taskStatus !== "PACKED") return fail("No packed package matches this order.", { status: 404, code: "WAREHOUSE_PACKAGE_NOT_FOUND" });
     return ok("", { packageQrCode: pkg.packageCode });
-  });
-}
-
-const activeListOf = (pkg: DeliveryPackage): PickupListRow | null => {
-  const items = db.warehouse.listItems.filter((i) => i.packageID === pkg.packageID);
-  return (
-    db.warehouse.lists
-      .filter((l) => (l.status === "OPEN" || l.status === "CLAIMED") && items.some((i) => i.pickupListID === l.pickupListID && i.outcome !== "RELEASED"))
-      .sort((a, b) => b.pickupListID - a.pickupListID)[0] ?? null
-  );
-};
-
-/** GET /api/warehouse/orders/{ref}/pickup-list: {} or { pickupListId, listQrCode } of the active list. */
-export function readOrderPickupList(reference: string): Promise<ActionResult<OrderPickupList>> {
-  if (WAREHOUSE_LIVE) return liveWarehouse.readOrderPickupList(reference);
-  return read(() => {
-    const o = findOrder(reference);
-    const pkg = o ? packageOf(o) : null;
-    const list = pkg ? activeListOf(pkg) : null;
-    return ok("", list ? { pickupListId: String(list.pickupListID), listQrCode: list.listCode } : {});
-  });
-}
-
-/** Why a package cannot go on a new pickup list now, or null when it can. */
-function notReadyForList(pkg: DeliveryPackage): string | null {
-  const o = orderOfID(pkg.orderID);
-  if (o.orderStatus !== "READY_FOR_PICKUP" && o.orderStatus !== "READY_FOR_REDELIVERY") return `Order ${o.orderReference} is not ready for pickup.`;
-  if (pkg.location !== "WAREHOUSE" || pkg.heldBy !== null) return `Package ${pkg.packageCode} is not in the warehouse.`;
-  if (openShortages(o).length > 0) return `A shortage case of order ${o.orderReference} waits for an Admin decision.`;
-  if (db.warehouse.returns.some((r) => r.packageID === pkg.packageID && r.status === "AWAITING_WAREHOUSE")) return `Package ${pkg.packageCode} waits for its return check.`;
-  if (db.warehouse.listItems.some((i) => i.packageID === pkg.packageID && (i.outcome === "PENDING" || i.outcome === "CANNOT_COLLECT") && db.warehouse.lists.some((l) => l.pickupListID === i.pickupListID && l.status !== "CLOSED")))
-    return `Package ${pkg.packageCode} is still on an active pickup list.`;
-  return null;
-}
-
-function makeList(me: string, packages: DeliveryPackage[]): PickupListRow {
-  const id = nextID("pickupList");
-  const list: PickupListRow = { pickupListID: id, listCode: listCodeFor(id), createdBy: me, createdTime: now(), status: "OPEN", claimedBy: null, claimedTime: null, closedTime: null };
-  db.warehouse.lists.push(list);
-  db.pickupLists.push({ pickupListID: id, claimedBy: null, status: "OPEN" });
-  for (const pkg of packages) {
-    db.warehouse.listItems.push({ pickupListID: id, packageID: pkg.packageID, outcome: "PENDING", outcomeTime: null, outcomeBy: null, cannotCollectReason: null, note: null, settledBy: null, settledTime: null });
-  }
-  audit(me, "WAREHOUSE_CREATE_PICKUP_LIST", "PACKAGE", id, null, { packageIDs: packages.map((p) => p.packageID) });
-  return list;
-}
-
-const listCommands = new Map<string, ActionResult<OrderPickupList>>();
-
-/** POST /api/warehouse/orders/{ref}/pickup-list { requestId }: a list that holds this one packed package. */
-export function createOrderPickupList(reference: string, requestId: string): Promise<ActionResult<OrderPickupList>> {
-  if (WAREHOUSE_LIVE) return liveWarehouse.createOrderPickupList(reference, requestId);
-  return change((user) => {
-    if (!requestId) return fail("Provide a request ID before creating a pickup list.", { status: 400, code: "WAREHOUSE_REQUEST_ID_REQUIRED" });
-    const key = `${user.username}:${requestId}`;
-    const saved = listCommands.get(key);
-    if (saved) return saved;
-    const o = findOrder(reference);
-    const pkg = o ? packageOf(o) : null;
-    const task = o ? taskOf(o) : null;
-    // The live service lists only a package that is ready for its first pickup.
-    const firstPickup = pkg && !db.warehouse.returns.some((r) => r.packageID === pkg.packageID);
-    if (!o || !pkg || task?.taskStatus !== "PACKED" || o.orderStatus !== "READY_FOR_PICKUP" || !firstPickup || notReadyForList(pkg))
-      return fail("This order does not have a packed package ready for first pickup.", { status: 409, code: "WAREHOUSE_HANDOFF_NOT_READY" });
-    const list = makeList(user.username, [pkg]);
-    const result = maybeLose(ok(`Pickup list ${list.pickupListID} created.`, { pickupListId: String(list.pickupListID), listQrCode: list.listCode }));
-    listCommands.set(key, result.ok ? result : ok(`Pickup list ${list.pickupListID} created.`, { pickupListId: String(list.pickupListID), listQrCode: list.listCode }));
-    return result;
   });
 }
 
@@ -606,7 +610,7 @@ const reversalText = (sku: string | null, reason: string | null) => {
   return !why || /^reverses scan \d+$/i.test(why) ? `Pick of ${sku ?? "a product"} reversed.` : `Pick of ${sku ?? "a product"} reversed: ${why}.`;
 };
 
-/** GET /api/warehouse/activity: this worker's picking activity today and every refused scan. */
+/** W17 GET /api/warehouse/activity: this worker's picking activity today and every refused scan. */
 export function readActivity(): Promise<ActionResult<Activity>> {
   if (WAREHOUSE_LIVE) return liveWarehouse.readActivity();
   return read((user) => {
@@ -617,9 +621,11 @@ export function readActivity(): Promise<ActionResult<Activity>> {
       .filter((s) => (s.result === "ACCEPTED" || s.result === "REVERSED") && s.time >= today)
       .map((s) => ({ time: s.time, orderReference: ref(s.orderID), kind: s.result, text: s.result === "ACCEPTED" ? `Picked 1 unit of ${s.productSKU ?? displayCode(s.scannedText)}.` : reversalText(s.productSKU, s.reason), scanned: s.scannedText }));
     for (const task of db.pickingTasks) {
-      if (task.taskStatus !== "PACKED" || !task.packedTime || task.packedTime < today) continue;
-      if (lastAssignment(task)?.workerUsername !== user.username) continue;
-      activity.push({ time: task.packedTime, orderReference: ref(task.orderID), kind: "PACKED", text: "Packing confirmed. Order ready for delivery pickup." });
+      // A later Cancel picking does not take a packed order out of today's count.
+      if (task.taskStatus !== "CANCELLED" && task.packedTime && task.packedTime >= today && lastAssignment(task)?.workerUsername === user.username)
+        activity.push({ time: task.packedTime, orderReference: ref(task.orderID), kind: "PACKED", text: "Packing confirmed. Order ready for delivery pickup." });
+      if (task.failure?.failedBy === user.username && task.failure.failedTime >= today)
+        activity.push({ time: task.failure.failedTime, orderReference: ref(task.orderID), kind: "PICKING_FAILED", text: "Picking cancelled. An Admin refunds and cancels the order." });
     }
     activity.sort((a, b) => a.time - b.time);
     const errors: ActivityRow[] = mine
@@ -632,413 +638,221 @@ export function readActivity(): Promise<ActionResult<Activity>> {
   });
 }
 
-// =============================================================================================================
-// Part 2. Agreed Warehouse functions without a live endpoint yet (GAP in the migration file)
-// =============================================================================================================
+// ----- counters and the packages that wait for collection --------------------------------------------------------
 
-/** GAP: counts of the Warehouse work that the summary does not hold (menu counters, Overview). */
+const readyPackages = () => db.packages.filter((p) => !p.emptied && p.location === "WAREHOUSE" && waitsForCollection(orderOfID(p.orderID)));
+
+/** W1 GET /api/warehouse/work: the counters of the menu and the Overview. */
 export function readWarehouseWork(): Promise<ActionResult<WarehouseWork>> {
-  if (WAREHOUSE_LIVE) {
-    return Promise.resolve(ok("", { readyForList: 0, collectionProblems: 0, returnsToReceive: 0, lowStock: 0, shortfall: 0, openShortages: 0 }));
-  }
+  if (WAREHOUSE_LIVE) return liveWarehouse.readWarehouseWork();
   return read(() => {
-    const work = pickupWork();
-    const returns = db.warehouse.returns.filter((r) => r.status === "AWAITING_WAREHOUSE").length;
-    const low = db.products.filter((p) => p.listingStatus === "ACTIVE" && Math.max(0, p.physicalStock - p.reservedStock) < p.lowStockThreshold).length;
-    const shortfall = db.products.filter((p) => p.reservedStock > p.physicalStock).length;
-    const open = db.shortageCases.filter((c) => c.caseStatus === "OPEN" || c.caseStatus === "WAITING_RESTOCK").filter((c) => orderOfID(c.orderID).orderStatus !== "AWAITING_PAYMENT" && orderOfID(c.orderID).orderStatus !== "CANCELLED").length;
-    return ok("", { readyForList: work.ready.length, collectionProblems: work.problems.length, returnsToReceive: returns, lowStock: low, shortfall, openShortages: open });
+    const short = db.products.map(stockRow).filter((p) => p.shortfall > 0).sort((a, b) => b.shortfall - a.shortfall || a.sku.localeCompare(b.sku));
+    return ok("", {
+      readyForPickup: readyPackages().length,
+      returnsToCheck: db.warehouse.returns.filter((r) => r.status === "AWAITING_WAREHOUSE").length,
+      shortfall: short.length,
+      lowStock: db.products.filter((p) => p.listingStatus === "ACTIVE" && Math.max(0, p.physicalStock - p.reservedStock) < p.lowStockThreshold).length,
+      openShortages: db.shortageCases.filter((c) => c.caseStatus === "OPEN" || c.caseStatus === "WAITING_RESTOCK").length,
+      shortfallProducts: short.slice(0, 5).map(({ productID, sku, name, shortfall }) => ({ productID, sku, name, shortfall })),
+    });
   }, 90);
 }
 
-/** GAP: a missing or damaged item found while picking (PROJECT_DETAILS 6.3 and 8). */
-export function reportShortage(reference: string, input: { orderItemID: number; quantity: number; kind: string; note: string }, requestId: string): Promise<ActionResult<{ shortageCaseID: number }>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return change((user) => {
-    const me = user.username;
-    const o = findOrder(reference);
-    if (!o) return notFound(reference);
-    return command(o, me, requestId, ["shortage", input.orderItemID, input.quantity, input.kind, input.note], () => {
-      const s = stateOf(o);
-      const packedAndListed = o.orderStatus === "READY_FOR_PICKUP" || o.orderStatus === "READY_FOR_REDELIVERY" || o.orderStatus === "DELIVERY_FAILED";
-      if (!isMineActive(s, me) && !packedAndListed) return refuseChange(s, me);
-      const item = itemsOf(o).find((i) => i.orderItemID === input.orderItemID);
-      if (!item) return fail("Choose an item of this order.", { field: "item", status: 400 });
-      const p = productOf(item.productID);
-      if (openShortages(o).some((c) => c.productID === item.productID)) {
-        const c = openShortages(o).find((x) => x.productID === item.productID)!;
-        return fail(`Shortage case ${c.shortageCaseID} for ${p.SKU} already waits for a decision.`, { field: "item", status: 409 });
-      }
-      const most = isMineActive(s, me) ? item.quantity - item.pickedQuantity : item.quantity;
-      if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > most)
-        return fail(most < 1 ? `Every unit of ${p.SKU} is picked. Reverse a damaged unit first, then report it.` : `Type a number from 1 to ${most}.`, { field: "quantity", status: 400 });
-      if (!["MISSING", "DAMAGED", "WRONG_LABEL"].includes(input.kind)) return fail("Choose what is wrong.", { field: "kind", status: 400 });
-      const note = input.note.trim();
-      if (note.length > 300) return fail("Use at most 300 characters.", { field: "note", status: 400 });
-      const words = { MISSING: "missing from the shelf", DAMAGED: "damaged", WRONG_LABEL: "label does not match the product" }[input.kind as "MISSING"];
-      const id = nextID("shortageCase");
-      db.shortageCases.push({
-        shortageCaseID: id,
-        orderID: o.orderID,
-        productID: item.productID,
-        missingQuantity: input.quantity,
-        orderedQuantity: item.quantity,
-        caseStatus: "OPEN",
-        reportedTime: now(),
-        reportedBy: me,
-        note: note ? `${words}: ${note}` : words,
-        decision: null,
-        decidedBy: null,
-        decidedTime: null,
-        decisionReason: null,
-        refundNote: null,
-      });
-      event(o, `Shortage reported: ${input.quantity} of ${p.SKU}.`, me);
-      audit(me, "SHORTAGE_REPORTED", "SHORTAGE_CASE", id, null, { orderReference: o.orderReference, sku: p.SKU, missingQuantity: input.quantity });
-      return ok(`Shortage case ${id} of order ${o.orderReference} is reported. An Admin decides next.`, { shortageCaseID: id });
-    });
-  });
-}
-
-/** GAP: a case that waits for restock is resolved once the restocked units are on the shelf. */
-export function resolveShortage(reference: string, shortageCaseID: number): Promise<ActionResult> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return change((user) => {
-    const o = findOrder(reference);
-    if (!o) return notFound(reference);
-    const c = db.shortageCases.find((x) => x.shortageCaseID === shortageCaseID && x.orderID === o.orderID);
-    if (!c) return fail("This shortage case could not be found.", { status: 404 });
-    if (c.caseStatus !== "WAITING_RESTOCK") return fail("Only a case waiting for restock can be marked resolved.", { status: 409 });
-    c.caseStatus = "RESOLVED";
-    event(o, `Shortage case ${c.shortageCaseID} resolved after restock.`, user.username);
-    audit(user.username, "SHORTAGE_RESOLVED", "SHORTAGE_CASE", c.shortageCaseID, { caseStatus: "WAITING_RESTOCK" }, { caseStatus: "RESOLVED" });
-    return ok(`Shortage case ${c.shortageCaseID} of order ${o.orderReference} is resolved. Picking can go on.`);
-  });
-}
-
-// ----- pickup lists (GAP for lists of several packages, collection problems and the list pages) ----------------
-
-const REASON_WORDS: Record<string, string> = { VEHICLE_FULL: "Vehicle full", PACKAGING_DAMAGED: "Packaging damaged", GOODS_DAMAGED: "Goods damaged or missing", OTHER: "Other" };
-export const reasonWords = (reason: string | null) => (reason ? (REASON_WORDS[reason] ?? reason) : "-");
-
-function listView(list: PickupListRow): PickupListView {
-  const items = db.warehouse.listItems.filter((i) => i.pickupListID === list.pickupListID);
-  return {
-    pickupListID: list.pickupListID,
-    listCode: list.listCode,
-    status: list.status,
-    createdBy: list.createdBy,
-    createdTime: list.createdTime,
-    claimedBy: list.claimedBy,
-    claimedTime: list.claimedTime,
-    closedTime: list.closedTime,
-    packages: items.map((i: PickupListItem) => {
-      const pkg = db.packages.find((p) => p.packageID === i.packageID)!;
-      return {
-        packageID: pkg.packageID,
-        packageCode: pkg.packageCode,
-        orderReference: orderOfID(pkg.orderID).orderReference,
-        outcome: i.outcome,
-        outcomeTime: i.outcomeTime,
-        outcomeBy: i.outcomeBy,
-        reason: i.cannotCollectReason ? reasonWords(i.cannotCollectReason) : null,
-        note: hidePrivateValue(i.note),
-        settledBy: i.settledBy,
-        settledTime: i.settledTime,
-      };
-    }),
-  };
-}
-
-function pickupWork(): PickupWork {
-  const ready: ReadyPackage[] = db.packages
-    .filter((pkg) => notReadyForList(pkg) === null)
-    .map((pkg) => {
-      const o = orderOfID(pkg.orderID);
-      return { packageID: pkg.packageID, packageCode: pkg.packageCode, orderReference: o.orderReference, orderStatus: o.orderStatus, packedTime: taskOf(o)?.packedTime ?? null, units: unitsOf(o), redelivery: o.orderStatus === "READY_FOR_REDELIVERY" };
-    })
-    .sort((a, b) => (a.packedTime ?? 0) - (b.packedTime ?? 0));
-  const problems: CollectionProblem[] = db.warehouse.listItems
-    .filter((i) => i.outcome === "CANNOT_COLLECT" && i.settledTime === null)
-    .map((i) => {
-      const pkg = db.packages.find((p) => p.packageID === i.packageID)!;
-      return { pickupListID: i.pickupListID, packageID: i.packageID, packageCode: pkg.packageCode, orderReference: orderOfID(pkg.orderID).orderReference, reason: reasonWords(i.cannotCollectReason), note: hidePrivateValue(i.note), recordedBy: i.outcomeBy, recordedTime: i.outcomeTime };
-    });
-  const lists = db.warehouse.lists.slice().sort((a, b) => b.createdTime - a.createdTime).map(listView);
-  return { ready, problems, lists };
-}
-
-/** GAP (the live backend has only the per-order list of Part 1): ready packages, collection problems and lists. */
-export function readPickupWork(): Promise<ActionResult<PickupWork>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return read(() => ok("", pickupWork()));
-}
-
-/** GAP (live: GET .../pickup-list/{listId}/qr-code per order only): one pickup list with its packages. */
-export function readPickupList(id: number): Promise<ActionResult<PickupListView>> {
-  if (WAREHOUSE_LIVE) return notConnected();
+/** W3 GET /api/warehouse/ready-packages: the longest wait first. */
+export function readReadyPackages(): Promise<ActionResult<ReadyPackages>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readReadyPackages();
   return read(() => {
-    const list = db.warehouse.lists.find((l) => l.pickupListID === id);
-    if (!list) return fail("This pickup list could not be found.", { status: 404, code: "WAREHOUSE_LIST_NOT_FOUND" });
-    return ok("", listView(list));
+    assignWaitingPackages(db, now());
+    const rows = readyPackages()
+      .map((p) => {
+        const o = orderOfID(p.orderID);
+        return { packageID: String(p.packageID), packageCode: p.packageCode, orderReference: o.orderReference, orderStatus: o.orderStatus as "READY_FOR_PICKUP", units: unitsOf(o), readyTime: p.readySince!, assignedDeliveryWorker: p.assignedTo ?? null, assignedTime: p.assignedTime ?? null };
+      })
+      .sort((a, b) => a.readyTime - b.readyTime || Number(a.packageID) - Number(b.packageID));
+    return ok("", { packageRowList: rows.slice(0, LIST_LIMIT), isLimited: rows.length > LIST_LIMIT });
   });
 }
 
-const multiCommands = new Map<string, ActionResult<{ pickupListID: number }>>();
+// ----- returns (CHANGE_PLAN.md 4.7) ------------------------------------------------------------------------------
 
-/** GAP: a pickup list of the chosen ready packages (PROJECT_DETAILS 9.1: Warehouse selects ready packages). */
-export function createPickupList(packageIDs: number[], requestId: string): Promise<ActionResult<{ pickupListID: number }>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return change((user) => {
-    const key = `${user.username}:${requestId}`;
-    const saved = multiCommands.get(key);
-    if (saved) return saved;
-    const distinct = [...new Set(packageIDs)];
-    if (distinct.length === 0) return fail("Choose at least one package.", { status: 400 });
-    if (distinct.length !== packageIDs.length) return fail("A package can only appear once per pickup list.", { status: 400 });
-    const packages = distinct.map((id) => db.packages.find((p) => p.packageID === id)).filter((p): p is DeliveryPackage => Boolean(p));
-    for (const pkg of packages) {
-      const why = notReadyForList(pkg);
-      if (why) return fail(`${why} Refresh the page to see the packages that are ready.`, { status: 409, code: "WAREHOUSE_HANDOFF_NOT_READY" });
-    }
-    const list = makeList(user.username, packages);
-    const words = packages.length === 1 ? "1 package" : `${packages.length} packages`;
-    const result = ok(`Pickup list ${list.pickupListID} with ${words} is ready for a Delivery Worker to claim.`, { pickupListID: list.pickupListID });
-    multiCommands.set(key, result);
-    return result;
-  });
-}
-
-/** GAP: a package that could not be collected goes back to "Ready for a list" (vehicle full, repacked). */
-export function releaseForNewList(pickupListID: number, packageID: number): Promise<ActionResult> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return change((user) => {
-    const item = db.warehouse.listItems.find((i) => i.pickupListID === pickupListID && i.packageID === packageID);
-    if (!item || item.outcome !== "CANNOT_COLLECT" || item.settledTime !== null) return fail("This collection problem was already settled. Refresh the page.", { status: 409 });
-    item.outcome = "RELEASED";
-    item.settledBy = user.username;
-    item.settledTime = now();
-    const pkg = db.packages.find((p) => p.packageID === packageID)!;
-    audit(user.username, "PICKUP_PACKAGE_RELEASED", "PACKAGE", packageID, { outcome: "CANNOT_COLLECT" }, { outcome: "RELEASED" });
-    return ok(`Package ${pkg.packageCode} is released. It is ready for a new pickup list.`);
-  });
-}
-
-/** GAP: goods damaged or missing at collection follow the shortage process (PROJECT_DETAILS 9.2). */
-export function reportCollectionShortage(pickupListID: number, packageID: number, input: { orderItemID: number; quantity: number; kind: string; note: string }, requestId: string): Promise<ActionResult<{ shortageCaseID: number }>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  const item = db.warehouse.listItems.find((i) => i.pickupListID === pickupListID && i.packageID === packageID);
-  const pkg = db.packages.find((p) => p.packageID === packageID);
-  if (!item || !pkg || item.outcome !== "CANNOT_COLLECT" || item.settledTime !== null) return respond(fail("This collection problem was already settled. Refresh the page.", { status: 409 }));
-  const reference = orderOfID(pkg.orderID).orderReference;
-  return reportShortage(reference, input, requestId).then((result) => {
-    if (result.ok && db.session) {
-      item.outcome = "RELEASED";
-      item.settledBy = db.session.username;
-      item.settledTime = now();
-      commit();
-    }
-    return result;
-  });
-}
-
-// ----- returns (GAP: PROJECT_DETAILS 8.9 and 10.1; the live backend records the report only) ------------------
-
-function returnView(r: (typeof db.warehouse.returns)[number]): ReturnRow {
+function returnView(r: ReturnReceipt): ReturnRow {
   const o = orderOfID(r.orderID);
-  const pkg = db.packages.find((p) => p.packageID === r.packageID)!;
   return {
-    returnID: r.returnID,
-    packageCode: pkg.packageCode,
+    returnID: String(r.returnID),
+    packageID: String(r.packageID),
+    packageCode: db.packages.find((p) => p.packageID === r.packageID)!.packageCode,
     orderReference: o.orderReference,
     orderStatus: o.orderStatus,
-    reportedBy: r.reportedBy,
-    reportedTime: r.reportedTime,
+    status: r.status,
+    handedBackBy: r.reportedBy,
+    handedBackTime: r.reportedTime,
     reason: hidePrivateValue(r.reason) ?? "",
     failedAttempt: r.failedAttempt,
-    status: r.status,
-    receivedBy: r.receivedBy,
-    receivedTime: r.receivedTime,
-    discrepancy: r.discrepancy,
-    lines: itemsOf(o).map((i) => {
-      const p = productOf(i.productID);
-      const check = r.lines?.find((l) => l.productID === i.productID);
-      return { productID: i.productID, sku: p.SKU, productName: p.name, expected: i.quantity, received: check?.received ?? null, damaged: check?.damaged ?? null };
-    }),
-    packaging: r.packaging,
+    recordedByAdmin: r.recordedByAdmin ?? false,
+    result: r.result ?? null,
+    checkedBy: r.receivedBy,
+    checkedTime: r.receivedTime,
     note: hidePrivateValue(r.note),
+    lineList: returnLines(o, r),
   };
 }
 
-/** GAP: the returns that wait for the warehouse, and those received in the last 7 days. */
-export function readReturns(): Promise<ActionResult<{ waiting: ReturnRow[]; received: ReturnRow[] }>> {
-  if (WAREHOUSE_LIVE) return notConnected();
+const noReturn = () => fail<never>("This return could not be found.", { status: 404, code: "WAREHOUSE_RETURN_NOT_FOUND" });
+
+/** W4 GET /api/warehouse/returns: the ones to check, and those checked in the last 7 days. */
+export function readReturns(): Promise<ActionResult<Returns>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readReturns();
   return read(() => {
     const since = now() - 7 * TIME.DAY;
-    const waiting = db.warehouse.returns.filter((r) => r.status === "AWAITING_WAREHOUSE").sort((a, b) => a.reportedTime - b.reportedTime).map(returnView);
-    const received = db.warehouse.returns.filter((r) => r.status === "RECEIVED" && (r.receivedTime ?? 0) >= since).sort((a, b) => (b.receivedTime ?? 0) - (a.receivedTime ?? 0)).map(returnView);
-    return ok("", { waiting, received });
+    const waiting = db.warehouse.returns.filter((r) => r.status === "AWAITING_WAREHOUSE").sort((a, b) => a.reportedTime - b.reportedTime);
+    const checked = db.warehouse.returns.filter((r) => r.status === "RECEIVED" && (r.receivedTime ?? 0) >= since).sort((a, b) => b.receivedTime! - a.receivedTime!);
+    return ok("", { waitingRowList: waiting.map(returnView), checkedRowList: checked.slice(0, 50).map(returnView) });
   });
 }
 
-export function readReturn(id: number): Promise<ActionResult<ReturnRow>> {
-  if (WAREHOUSE_LIVE) return notConnected();
+/** W5 GET /api/warehouse/returns/{returnID} */
+export function readReturn(returnID: string): Promise<ActionResult<ReturnRow>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readReturn(returnID);
   return read(() => {
-    const r = db.warehouse.returns.find((x) => x.returnID === id);
-    if (!r) return fail("This return could not be found.", { status: 404 });
-    return ok("", returnView(r));
+    const r = db.warehouse.returns.find((x) => String(x.returnID) === returnID);
+    return r ? ok("", returnView(r)) : noReturn();
   });
 }
 
-/** GAP: the warehouse checks a returned package (units and condition) and takes it back into custody. */
-export function confirmReturnReceipt(id: number, input: ReturnCheckInput): Promise<ActionResult<{ discrepancy: boolean; shortageCaseID: number | null }>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return change((user) => {
-    const me = user.username;
-    const r = db.warehouse.returns.find((x) => x.returnID === id);
-    if (!r) return fail("This return could not be found.", { status: 404 });
-    if (r.status !== "AWAITING_WAREHOUSE") return fail("This return was already received. Refresh the page.", { status: 409 });
-    const pkg = db.packages.find((p) => p.packageID === r.packageID)!;
-    const o = orderOfID(r.orderID);
-    if (input.packageCode.trim() !== pkg.packageCode) return fail(`Scan the code of package ${pkg.packageCode}.`, { field: "package", status: 400 });
-    const items = itemsOf(o);
-    const lines = [];
-    for (const i of items) {
-      const given = input.lines.find((l) => l.productID === i.productID);
-      const p = productOf(i.productID);
-      if (!given || !Number.isInteger(given.received) || given.received < 0 || given.received > i.quantity) return fail(`Units received of ${p.SKU}: type a number from 0 to ${i.quantity}.`, { field: `received-${i.productID}`, status: 400 });
-      if (!Number.isInteger(given.damaged) || given.damaged < 0 || given.damaged > given.received) return fail(`Damaged units of ${p.SKU}: type a number from 0 to ${given.received}.`, { field: `damaged-${i.productID}`, status: 400 });
-      lines.push({ productID: i.productID, expected: i.quantity, received: given.received, damaged: given.damaged });
-    }
-    const discrepancy = lines.some((l) => l.received < l.expected || l.damaged > 0);
-    const note = input.note.trim();
-    if (discrepancy && note.length < 5) return fail("Describe what does not match in at least 5 characters.", { field: "note", status: 400 });
-    if (note.length > 300) return fail("Use at most 300 characters.", { field: "note", status: 400 });
-    r.status = "RECEIVED";
-    r.receivedBy = me;
-    r.receivedTime = now();
-    r.lines = lines;
-    r.packaging = input.packaging;
-    r.note = note || null;
-    r.discrepancy = discrepancy;
-    pkg.location = "WAREHOUSE";
-    pkg.heldBy = null;
-    pkg.returnedTime = now();
-    // The same event text as the seed, so the Client's tracking shows "Back at the warehouse".
-    event(o, "Package event: Return received.", me);
-    // Intact units still allocated to the order come back to physical and reserved stock (PROJECT_DETAILS 6.1).
-    for (const l of lines) {
-      const good = l.received - l.damaged;
-      if (good <= 0) continue;
-      const p = productOf(l.productID);
-      const before = p.physicalStock;
-      p.physicalStock += good;
-      p.reservedStock += good;
-      db.warehouse.stockMoves.push({ moveID: nextID("stockMove"), productID: p.productID, kind: "RETURN", before, after: p.physicalStock, by: me, time: now(), note: `Return of ${pkg.packageCode}` });
-    }
-    let shortageCaseID: number | null = null;
-    if (discrepancy) {
-      const first = lines.find((l) => l.received < l.expected || l.damaged > 0)!;
-      shortageCaseID = nextID("shortageCase");
-      db.shortageCases.push({
-        shortageCaseID,
-        orderID: o.orderID,
-        productID: first.productID,
-        missingQuantity: first.expected - (first.received - first.damaged),
-        orderedQuantity: first.expected,
-        caseStatus: "OPEN",
-        reportedTime: now(),
-        reportedBy: me,
-        note,
-        decision: null,
-        decidedBy: null,
-        decidedTime: null,
-        decisionReason: null,
-        refundNote: null,
-      });
-      event(o, `Shortage reported: ${first.expected - (first.received - first.damaged)} of ${productOf(first.productID).SKU}.`, me);
-    }
-    // A return before any delivery attempt puts the packed order back in the queue for a new pickup list.
-    if (!r.failedAttempt && o.orderStatus === "SHIPPED") o.orderStatus = "READY_FOR_PICKUP";
-    audit(me, "RETURN_RECEIVED", "PACKAGE", pkg.packageID, { status: "AWAITING_WAREHOUSE" }, { status: "RECEIVED", discrepancy });
-    return ok(
-      discrepancy
-        ? `Package ${pkg.packageCode} is back in the warehouse. Shortage case ${shortageCaseID} reports what did not match; an Admin decides next.`
-        : `Package ${pkg.packageCode} is back in the warehouse, all units intact.`,
-      { discrepancy, shortageCaseID },
-    );
-  }, 380);
+/** W6 POST /api/warehouse/returns/{returnID}/check { packageCode, lines, note, requestId } */
+export function checkReturn(returnID: string, input: CheckReturnInput, requestId: string): Promise<ActionResult<CheckReturnAnswer>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.checkReturn(returnID, input, requestId);
+  return change((user) =>
+    command(user.username, `return ${returnID}`, requestId, [input], () => {
+      const r = db.warehouse.returns.find((x) => String(x.returnID) === returnID);
+      if (!r) return noReturn();
+      const o = orderOfID(r.orderID);
+      if (r.status !== "AWAITING_WAREHOUSE") return changedByAdmin(o) ?? fail(r.status === "CLOSED" ? "An Admin closed this return." : "This return was already checked.", { status: 409, code: "WAREHOUSE_RETURN_CHECKED" });
+      const code = input.packageCode.trim();
+      if (code !== db.packages.find((p) => p.packageID === r.packageID)!.packageCode && code !== String(r.packageID)) return fail("This is not the package of this return.", { status: 400, code: "WAREHOUSE_RETURN_CODE_WRONG", field: "packageCode" });
+      const lines = [];
+      for (const i of itemsOf(o)) {
+        const given = input.lines.find((l) => String(l.orderItemID) === String(i.orderItemID));
+        const units = [given?.goodUnits ?? -1, given?.brokenUnits ?? -1, given?.missingUnits ?? -1];
+        if (units.some((n) => !Number.isInteger(n) || n < 0) || units[0] + units[1] + units[2] !== i.quantity) return fail(`The good, broken and missing units of ${productOf(i.productID).SKU} must add up to ${i.quantity}.`, { status: 400, code: "WAREHOUSE_RETURN_UNITS_INVALID", field: "units" });
+        lines.push({ orderItemID: i.orderItemID, good: units[0], broken: units[1], missing: units[2] });
+      }
+      const note = input.note.trim();
+      if (note.length > 600) return fail("Use at most 600 characters.", { status: 400, code: "WAREHOUSE_NOTE_INVALID", field: "note" });
+      const result = checkOrderReturn(db, r, lines, note || null, user.username, now());
+      audit(user.username, "RETURN_CHECKED", "PACKAGE", r.packageID, null, { result, lines });
+      const message = {
+        READY_FOR_REDELIVERY: `All items are good. Order ${o.orderReference} is ready for redelivery.`,
+        RETURN_DAMAGED: `Items are broken or missing. An Admin refunds and cancels order ${o.orderReference}.`,
+        CANCELLED: `The good items are back in stock. Order ${o.orderReference} stays cancelled.`,
+      }[result];
+      return ok(message, { result, message, returnRow: returnView(r) });
+    }),
+  );
 }
 
-// ----- stock (GAP: PROJECT_DETAILS 6.1 to 6.3 and 8.8) ------------------------------------------------------------
+// ----- stock (CHANGE_PLAN.md 4.1) --------------------------------------------------------------------------------
+
+const movesOf = (productID: number) => db.warehouse.stockMoves.filter((m) => m.productID === productID).sort((a, b) => b.time - a.time || b.moveID - a.moveID);
+
+const moveView = (m: (typeof db.warehouse.stockMoves)[number]): StockMove => ({
+  movementID: String(m.moveID),
+  kind: m.kind,
+  units: m.units,
+  physicalBefore: m.before,
+  physicalAfter: m.after,
+  username: m.by,
+  time: m.time,
+  reason: m.reason,
+  note: hidePrivateValue(m.note),
+  orderReference: m.orderID ? orderOfID(m.orderID).orderReference : null,
+});
 
 function stockRow(p: Product): StockRow {
-  const move = db.warehouse.stockMoves.filter((m) => m.productID === p.productID).sort((a, b) => b.time - a.time)[0];
+  const last = movesOf(p.productID)[0];
   return {
-    productID: p.productID,
+    productID: String(p.productID),
     sku: p.SKU,
     name: p.name,
     physicalStock: p.physicalStock,
     reservedStock: p.reservedStock,
     availableStock: Math.max(0, p.physicalStock - p.reservedStock),
+    shortfall: Math.max(0, p.reservedStock - p.physicalStock),
     lowStockThreshold: p.lowStockThreshold,
     listingStatus: p.listingStatus,
-    lastMove: move ? { kind: move.kind, change: move.after - move.before, after: move.after, by: move.by, time: move.time } : null,
+    lastMove: last ? moveView(last) : null,
   };
 }
 
-/** GAP: every product with its physical, reserved and available stock. */
-export function readStock(): Promise<ActionResult<StockRow[]>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return read(() => ok("", db.products.slice().sort((a, b) => a.SKU.localeCompare(b.SKU)).map(stockRow)));
+/** W7 GET /api/warehouse/stock: every product by SKU. */
+export function readStock(): Promise<ActionResult<StockList>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readStock();
+  return read(() => ok("", { productRowList: db.products.slice().sort((a, b) => a.SKU.localeCompare(b.SKU)).map(stockRow), isLimited: false }));
 }
 
-const stockCommands = new Map<string, ActionResult<StockRow>>();
+/** W8 GET /api/warehouse/stock/{productID}/movements: the last 20, newest first. */
+export function readStockHistory(productID: string): Promise<ActionResult<StockHistory>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.readStockHistory(productID);
+  return read(() => ok("", { movementRowList: movesOf(Number(productID)).slice(0, 20).map(moveView) }));
+}
 
-/** GAP: units received from a supplier add to the physical stock. */
-export function recordRestock(productID: number, units: number, note: string, requestId: string): Promise<ActionResult<StockRow>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return change((user) => {
-    const key = `${user.username}:${requestId}`;
-    if (stockCommands.has(key)) return stockCommands.get(key)!;
-    const p = db.products.find((x) => x.productID === productID);
-    if (!p) return fail("This product could not be found.", { status: 404 });
-    if (!Number.isInteger(units) || units < 1 || units > 9999) return fail("Type a number of units from 1 to 9,999.", { field: "units", status: 400 });
-    if (note.trim().length > 300) return fail("Use at most 300 characters.", { field: "note", status: 400 });
-    const before = p.physicalStock;
-    p.physicalStock += units;
-    db.warehouse.stockMoves.push({ moveID: nextID("stockMove"), productID, kind: "RESTOCK", before, after: p.physicalStock, by: user.username, time: now(), note: note.trim() || null });
-    audit(user.username, "STOCK_RESTOCKED", "PRODUCT", productID, { physicalStock: before }, { physicalStock: p.physicalStock });
-    const result = ok(`Restock recorded for ${p.SKU}: ${units} ${units === 1 ? "unit" : "units"} added. Physical stock is now ${p.physicalStock}.`, stockRow(p));
-    stockCommands.set(key, result);
-    return result;
+type PlannedMove = Pick<StockChange, "kind" | "units" | "physical" | "reason" | "note"> & { done: (after: number) => string };
+
+/** One stock change of the Warehouse: it checks the input, changes physical stock and writes one movement. */
+function changeStock(productID: string, requestId: string, payload: unknown[], action: string, plan: (p: Product) => ActionResult<never> | PlannedMove): Promise<ActionResult<StockAnswer>> {
+  return change((user) =>
+    command(user.username, `stock ${productID}`, requestId, [action, ...payload], () => {
+      const p = db.products.find((x) => String(x.productID) === productID);
+      if (!p) return fail("This product could not be found.", { status: 404, code: "WAREHOUSE_PRODUCT_NOT_FOUND" });
+      const planned = plan(p);
+      if ("ok" in planned) return planned;
+      const { done, ...move } = planned;
+      const before = p.physicalStock;
+      moveStock(db, { ...move, productID: p.productID, reserved: 0, by: user.username, time: now() });
+      audit(user.username, action, "PRODUCT", productID, { physicalStock: before }, { physicalStock: p.physicalStock, units: move.units });
+      const message = done(p.physicalStock);
+      return ok(message, { message, product: stockRow(p) });
+    }),
+  );
+}
+
+const noteTooLong = () => fail<never>("Use at most 300 characters.", { status: 400, code: "WAREHOUSE_NOTE_INVALID", field: "note" });
+
+/** W9 POST /api/warehouse/stock/{productID}/restock { units, note, requestId } */
+export function recordRestock(productID: string, units: number, note: string, requestId: string): Promise<ActionResult<StockAnswer>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.recordRestock(productID, units, note, requestId);
+  return changeStock(productID, requestId, [units, note], "STOCK_RESTOCKED", (p) => {
+    if (!Number.isInteger(units) || units < 1 || units > 100000) return fail("Enter 1 to 100,000 units.", { status: 400, code: "WAREHOUSE_UNITS_INVALID", field: "units" });
+    if (note.trim().length > 300) return noteTooLong();
+    return { kind: "RESTOCK", units, physical: units, note: note.trim() || null, done: (after) => `Restock recorded: ${plural(units, "unit")} of ${p.SKU}. Physical stock is now ${after}.` };
   });
 }
 
-/** GAP: the units counted on the shelves replace the physical stock (a genuine 0 can be recorded). */
-export function recordCount(productID: number, counted: number, reason: string, requestId: string): Promise<ActionResult<StockRow>> {
-  if (WAREHOUSE_LIVE) return notConnected();
-  return change((user) => {
-    const key = `${user.username}:${requestId}`;
-    if (stockCommands.has(key)) return stockCommands.get(key)!;
-    const p = db.products.find((x) => x.productID === productID);
-    if (!p) return fail("This product could not be found.", { status: 404 });
-    if (!Number.isInteger(counted) || counted < 0 || counted > 99999) return fail("Type the counted units, from 0 to 99,999.", { field: "counted", status: 400 });
-    const why = reason.trim();
-    if (why.length < 5 || why.length > 300) return fail("Type a reason of 5 to 300 characters.", { field: "reason", status: 400 });
-    const before = p.physicalStock;
-    p.physicalStock = counted;
-    db.warehouse.stockMoves.push({ moveID: nextID("stockMove"), productID, kind: "COUNT", before, after: counted, by: user.username, time: now(), note: why });
-    audit(user.username, "STOCK_COUNTED", "PRODUCT", productID, { physicalStock: before }, { physicalStock: counted, reason: why });
-    const diff = counted - before;
-    const words = diff === 0 ? "no change" : `${diff > 0 ? "+" : ""}${diff}`;
-    const result = ok(`Count recorded for ${p.SKU}: physical stock is now ${counted} (${words}).`, stockRow(p));
-    stockCommands.set(key, result);
-    return result;
+/** W10 POST /api/warehouse/stock/{productID}/count { counted, reason, requestId } */
+export function recordCount(productID: string, counted: number, reason: string, requestId: string): Promise<ActionResult<StockAnswer>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.recordCount(productID, counted, reason, requestId);
+  return changeStock(productID, requestId, [counted, reason], "STOCK_COUNTED", (p) => {
+    if (!Number.isInteger(counted) || counted < 0 || counted > 9999999) return fail("Enter the counted units, 0 or more.", { status: 400, code: "WAREHOUSE_COUNT_INVALID", field: "units" });
+    if (reason.trim().length < 5 || reason.trim().length > 300) return fail("Write a reason of 5 to 300 characters.", { status: 400, code: "WAREHOUSE_REASON_INVALID", field: "reason" });
+    return { kind: "COUNT", units: counted, physical: counted - p.physicalStock, note: reason.trim(), done: (after) => `Count recorded: physical stock of ${p.SKU} is now ${after}.` };
+  });
+}
+
+/** W11 POST /api/warehouse/stock/{productID}/broken { units, reason, note, requestId } */
+export function recordBrokenItems(productID: string, input: { units: number; reason: BrokenReason; note: string }, requestId: string): Promise<ActionResult<StockAnswer>> {
+  if (WAREHOUSE_LIVE) return liveWarehouse.recordBrokenItems(productID, input, requestId);
+  return changeStock(productID, requestId, [input], "STOCK_BROKEN_RECORDED", (p) => {
+    const { units, reason } = input;
+    const note = input.note.trim();
+    if (p.physicalStock === 0) return fail(`There is no physical stock of ${p.SKU} to record as broken.`, { status: 409, code: "WAREHOUSE_STOCK_EMPTY" });
+    if (!Number.isInteger(units) || units < 1 || units > p.physicalStock) return fail(`Enter 1 to ${p.physicalStock} units.`, { status: 400, code: "WAREHOUSE_UNITS_INVALID", field: "units" });
+    if (!["BROKEN", "DAMAGED_IN_STORAGE", "EXPIRED", "OTHER"].includes(reason)) return fail("Choose Broken, Damaged in storage, Expired or Other.", { status: 400, code: "WAREHOUSE_REASON_INVALID", field: "reason" });
+    if (reason === "OTHER" && !note) return fail("Write a note for Other.", { status: 400, code: "WAREHOUSE_NOTE_INVALID", field: "note" });
+    if (note.length > 300) return noteTooLong();
+    return { kind: "BROKEN", units, physical: -units, reason, note: note || null, done: (after) => `Broken items recorded: ${plural(units, "unit")} of ${p.SKU}. Physical stock is now ${after}.` };
   });
 }
 
 // ----- shared with the test tools ----------------------------------------------------------------------------
 
-export const warehouseWorld = { stateOf, isMineActive, isAvailable, packageOf, itemsOf, productOf, orderOfID, event, audit, openShortages, taskOf, openAssignment, notReadyForList };
-export { workerNoticeMessage };
+export const warehouseWorld = { stateOf, itemsOf, event, audit, openAssignment };

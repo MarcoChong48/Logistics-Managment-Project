@@ -201,10 +201,13 @@ dialog.lms-dialog::backdrop {
   animation: lms-spin 0.8s linear infinite;
 }
 
-/* While the total bar of Place an order shows (below 1024 px), focus and jumps keep clear of it. */
+/* While a bar at the bottom shows (below 1024 px), focus and jumps keep clear of it. */
 @media (max-width: 1023.98px) {
-  html:has(.lms-total-bar) {
+  html:has(.lms-total-bar, .lms-action-bar) {
     scroll-padding-bottom: 88px;
+  }
+  html:has(.lms-action-bar[data-tall]) {
+    scroll-padding-bottom: 188px;
   }
 }
 

@@ -23,6 +23,7 @@ const DashboardPage = lazy(() => import("./pages/DashboardPage").then((m) => ({ 
 const WarehouseCasesPage = lazy(() => import("./pages/WarehouseCasesPage").then((m) => ({ default: m.WarehouseCasesPage })));
 const DeliveryCasesPage = lazy(() => import("./pages/DeliveryCasesPage").then((m) => ({ default: m.DeliveryCasesPage })));
 const RefundsPage = lazy(() => import("./pages/RefundsPage").then((m) => ({ default: m.RefundsPage })));
+const NotificationsPage = lazy(() => import("./pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
 const UsersPage = lazy(() => import("./pages/UsersPage").then((m) => ({ default: m.UsersPage })));
 const ProductsPage = lazy(() => import("./pages/ProductsPage").then((m) => ({ default: m.ProductsPage })));
 const OrdersPage = lazy(() => import("./pages/OrdersPage").then((m) => ({ default: m.OrdersPage })));
@@ -36,6 +37,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/admin\/warehouse-cases/, "Warehouse cases - LMS Admin"],
   [/^\/admin\/delivery-cases/, "Delivery cases - LMS Admin"],
   [/^\/admin\/refunds/, "Refunds - LMS Admin"],
+  [/^\/admin\/notifications/, "Notifications - LMS Admin"],
   [/^\/admin\/users/, "Users - LMS Admin"],
   [/^\/admin\/products/, "Products - LMS Admin"],
   [/^\/admin\/orders\/(.+)/, "Order $1 - LMS Admin"],
@@ -152,6 +154,7 @@ export function App() {
             <Route path="warehouse-cases" element={<WarehouseCasesPage />} />
             <Route path="delivery-cases" element={<DeliveryCasesPage />} />
             <Route path="refunds" element={<RefundsPage />} />
+            <Route path="notifications" element={<NotificationsPage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="products" element={<ProductsPage />} />
             <Route path="orders" element={<OrdersPage />} />

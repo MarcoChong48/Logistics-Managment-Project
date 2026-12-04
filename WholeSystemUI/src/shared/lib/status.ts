@@ -18,11 +18,15 @@ const FAMILY_BY_WORD: Record<string, Family> = {
   AWAITING_PAYMENT: "waiting",
   READY_FOR_PICKING: "warehouse",
   PICKING: "warehouse",
+  PICKING_FAILED: "problem",
   READY_FOR_PICKUP: "warehouse",
   SHIPPED: "road",
   OUT_FOR_DELIVERY: "road",
   DELIVERY_FAILED: "problem",
+  // The Delivery Worker still has the package and brings it back.
+  AWAITING_WAREHOUSE: "road",
   READY_FOR_REDELIVERY: "warehouse",
+  RETURN_DAMAGED: "problem",
   DELIVERED: "done",
   CANCELLED: "closed",
   // Accounts and listings
@@ -65,18 +69,11 @@ const FAMILY_BY_WORD: Record<string, Family> = {
   REFUND_REQUIRED: "waiting",
   RECONCILIATION_REQUIRED: "waiting",
   COMPLETED: "done",
-  // Warehouse pages (MASTER 19.3): pickup lists, the packages on them, returned packages
-  CLAIMED: "road",
-  CLOSED: "closed",
-  COLLECTED: "road",
-  CANNOT_COLLECT: "problem",
-  RELEASED: "closed",
-  AWAITING_WAREHOUSE: "road",
+  // Returned packages (MASTER 19.3)
   RECEIVED: "done",
-  // Delivery pages (MASTER 19.4): the follow-up of a received return, and the Decisions and integrations page
-  AWAITING_CLIENT_INSTRUCTION: "waiting",
-  AWAITING_ADMIN_APPROVAL: "waiting",
-  ON_HOLD: "problem",
+  CLOSED: "closed",
+  // Delivery pages (MASTER 19.4): an attempt that an Admin ended, and the Decisions and integrations page
+  STOPPED: "closed",
   LOCAL_IMPLEMENTATION: "done",
   PARTIAL_PLACE_HOLDER: "waiting",
   PLACE_HOLDER: "closed",
@@ -86,9 +83,7 @@ const FAMILY_BY_WORD: Record<string, Family> = {
 const LABEL_BY_WORD: Record<string, string> = {
   RECONCILIATION_REQUIRED: "Being checked",
   COMPLETED: "Refunded",
-  AWAITING_WAREHOUSE: "On the way back",
-  AWAITING_CLIENT_INSTRUCTION: "Waiting for client",
-  AWAITING_ADMIN_APPROVAL: "Waiting for Admin",
+  AWAITING_WAREHOUSE: "Awaiting Warehouse",
   LOCAL_IMPLEMENTATION: "Built",
   PARTIAL_PLACE_HOLDER: "Partly built",
   PLACE_HOLDER: "Not built yet",
@@ -109,19 +104,24 @@ export function accountStatusLook(stored: string, lockMinutesLeft: number | null
   return statusLook(stored);
 }
 
-/** Order status options in route order, as the Orders filter lists them. */
+/** The 13 order statuses in route order, as the Orders filter lists them. */
 export const ORDER_STATUSES = [
   "AWAITING_PAYMENT",
   "READY_FOR_PICKING",
   "PICKING",
+  "PICKING_FAILED",
   "READY_FOR_PICKUP",
   "SHIPPED",
   "OUT_FOR_DELIVERY",
   "DELIVERY_FAILED",
+  "AWAITING_WAREHOUSE",
   "READY_FOR_REDELIVERY",
+  "RETURN_DAMAGED",
   "DELIVERED",
   "CANCELLED",
 ] as const;
+
+export type OrderStatusWord = (typeof ORDER_STATUSES)[number];
 
 export const ACTIVE_ORDER_STATUSES = ORDER_STATUSES.filter((s) => s !== "DELIVERED" && s !== "CANCELLED");
 

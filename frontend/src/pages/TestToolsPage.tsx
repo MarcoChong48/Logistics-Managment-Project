@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useAdminRead } from "../api/adminLists";
+import type { CaseStage } from "../api/liveCases";
 import * as tools from "../api/liveTestTools";
 import type { AccountStatus, ActionResult, ProviderAnswer, RefundStatus, Role } from "../api/types";
 import { Button, Flag, InlineMessage, PageHeader, Slip } from "../components/ui";
@@ -135,9 +136,9 @@ const TOOLS: ToolSpec[] = [
     title: "Create worker with active work",
     sentence: "Creates a Warehouse Worker and a Delivery Worker who both have work in progress.",
     how: [
-      ["Creates", "A Warehouse Worker with 2 orders being picked, and a Delivery Worker who holds 1 package and has claimed 1 pickup list."],
+      ["Creates", "A Warehouse Worker with 2 orders being picked, and a Delivery Worker who holds 1 package and has 1 to collect."],
       ["Shows", "Both usernames, their temporary passwords and the order references."],
-      ["Next", 'Try “Change role”, “Ban” or “Deactivate” on Users: each names the active work.'],
+      ["Next", 'Try “Change role”, “Ban” or “Deactivate” on Users: each names the work.'],
     ],
     fields: [],
     button: "Create worker with active work",
@@ -214,10 +215,10 @@ const TOOLS: ToolSpec[] = [
     id: "createSampleOrderSet",
     stage: 5,
     title: "Create sample order set",
-    sentence: "Creates one sample order in each of the ten order statuses.",
+    sentence: "Creates one sample order in each of the thirteen order statuses.",
     how: [
-      ["Creates", "10 orders, one in each order status."],
-      ["Shows", "The 10 order references with their status."],
+      ["Creates", "13 orders, one in each order status."],
+      ["Shows", "The 13 order references with their status."],
       ["See it on", "Orders, and the order page of each reference."],
     ],
     fields: [],
@@ -285,37 +286,27 @@ const TOOLS: ToolSpec[] = [
     title: "Create failed delivery case",
     sentence: "Creates a sample order whose delivery failed.",
     how: [
-      ["Creates", "An order whose delivery failed, with that many failed attempts."],
-      ["Shows", "The order reference and the request number."],
-      ["See it on", "Delivery cases."],
-      ["Example", '1 failure, returned 8 days ago, no request: the flag “Final review”.'],
+      ["Creates", "An order whose delivery failed that many times, in the stage you choose."],
+      ["Shows", "The order reference."],
+      ["See it on", "Delivery cases, with the filter of its stage."],
+      ["Example", "Return damaged: the order waits for “Refund and cancel”."],
     ],
     fields: [
-      { name: "failures", kind: "number", label: "Failures", placeholder: "e.g. 2", min: 1, max: 5, help: '1 to 5. 2 or more show the flag “Review”.' },
-      { name: "returned", kind: "checkbox", label: "Returned to Warehouse" },
+      { name: "failures", kind: "number", label: "Failures", placeholder: "e.g. 2", min: 1, max: 5, help: "1 to 5. 2 or more are listed as “Failed twice or more”." },
       {
-        name: "days",
-        kind: "number",
-        label: "Days since return",
-        placeholder: "e.g. 3",
-        min: 0,
-        max: 30,
-        help: '0 to 30, only with “Returned to Warehouse”. 3 days show “Reminder due”, 7 days “Final review”, unless a client request waits.',
-      },
-      {
-        name: "request",
+        name: "stage",
         kind: "select",
-        label: "Client request",
+        label: "Stage",
         options: [
-          { value: "NONE", label: "None" },
-          { value: "REDELIVER", label: "Redeliver" },
-          { value: "CANCEL", label: "Cancel" },
+          { value: "DELIVERY_FAILED", label: "With the Delivery Worker" },
+          { value: "AWAITING_WAREHOUSE", label: "Awaiting Warehouse" },
+          { value: "READY_FOR_REDELIVERY", label: "Ready for redelivery" },
+          { value: "RETURN_DAMAGED", label: "Return damaged" },
         ],
-        help: "Redeliver or Cancel adds a request that waits for a decision.",
       },
     ],
     button: "Create failed delivery case",
-    run: (v) => tools.createFailedDeliveryCase(v.failures, v.returned === "true", v.days, v.request as "NONE" | "REDELIVER" | "CANCEL"),
+    run: (v) => tools.createFailedDeliveryCase(v.failures, v.stage as CaseStage),
   },
   {
     id: "createHeldPackage",

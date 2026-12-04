@@ -13,6 +13,24 @@ Start the preview using the instructions below, then open [the React preview](ht
 
 Use the [seven manual test cases](testcase.md) to record review results. The `admin-react-preview` branch is available for team review. Cutover requires sign-off on the preview.
 
+## Changes of December 2026
+
+The Admin pages in `frontend/` now need the backend of the change round (`CHANGES_PREVIEW.md`): thirteen order statuses, package assignment and free status changes. Run them
+with `Start-ChangesPreview.ps1` at [http://127.0.0.1:18097/](http://127.0.0.1:18097/). The preview on port 18092 below still serves the earlier backend, and these pages do not fit it.
+
+- **Order page:** Change status to any status, with the worker, what it changes and the reason; Refund and cancel or Pick again for a failed picking, Refund and cancel for a damaged return; the package ID and who collects or has the package, with Change Delivery Worker.
+- **Dashboard, Warehouse cases, Delivery cases:** the new counters, failed pickings, failed deliveries by stage, and packages without a Delivery Worker. The client-request actions are gone.
+- **Notifications:** a new page with its counter in the menu. **Orders, Users, Logs, Test tools** follow the new rules.
+
+Check them with the preview running. The scripts sign in with the ignored `.env` file and make their data with the test tools.
+
+```powershell
+python frontend/tests/flows_live.py 1440 900
+python frontend/tests/live_visual.py 390 844
+```
+
+On 5 December 2026 the flows passed 74 of 74 checks at 390 and at 1440 px. The screenshots, the layout check and the accessibility scan of 31 pages and windows were clean at 390, 768, 1024 and 1440 px. [Design plan](frontend/design-system/lms-admin/DESIGN_PLAN_CHANGES.md) · [Critique](frontend/design-system/lms-admin/CRITIQUE_2026-12-05.md)
+
 ## Verification on 23 November 2026
 
 - The preview builds against the accepted `0cc608d` Java and database sources. Both local instances reported a healthy database with 27 tables. The preview artifacts matched the production build, which used the live API adapters.

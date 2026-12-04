@@ -8,52 +8,58 @@ import { QrCode } from "lucide-react";
 import { DataTable, type Column } from "../../shared/components/DataTable";
 import { Journey, type JourneyStop } from "../../shared/components/Journey";
 import { QRWindow } from "../../shared/components/QRLabel";
-import { Timeline } from "../../shared/components/Timeline";
+import { Timeline, groupByDay } from "../../shared/components/Timeline";
 import { BackLink, Button, ButtonLink, CellSub, PageHeader, Slip, SlipBody, SlipHeader, StatusBadge } from "../../shared/components/ui";
 import { useLoad } from "../../shared/lib/useLoad";
-import { formatDate } from "../../shared/lib/format";
+import { statusLook } from "../../shared/lib/status";
 import { readOrder } from "../api/warehouse";
 import type { OrderView, TaskLine } from "../api/types";
 import { itemsWord, totals, unitsWord } from "../lib/words";
 import { LoadFailed, PageLoading, Refused } from "../components/PageStates";
 
-const RANK: Record<string, number> = { READY_FOR_PICKING: 1, PICKING: 2, READY_FOR_PICKUP: 3, READY_FOR_REDELIVERY: 3, SHIPPED: 4, OUT_FOR_DELIVERY: 5, DELIVERY_FAILED: 5, DELIVERED: 6 };
+/** The step of the journey each status is at (placed 0 … delivered 6). An Admin can set an order back, so the status decides, not the times. */
+const RANK: Record<string, number> = { READY_FOR_PICKING: 1, PICKING: 2, PICKING_FAILED: 2, READY_FOR_PICKUP: 3, READY_FOR_REDELIVERY: 3, SHIPPED: 4, OUT_FOR_DELIVERY: 5, DELIVERY_FAILED: 5, AWAITING_WAREHOUSE: 5, RETURN_DAMAGED: 5, DELIVERED: 6 };
+const PROBLEMS = ["PICKING_FAILED", "DELIVERY_FAILED", "AWAITING_WAREHOUSE", "RETURN_DAMAGED"];
+
+const NOW: Record<string, string> = {
+  READY_FOR_PICKING: "Ready for picking. Nobody started it yet.",
+  PICKING: "Picking is going on.",
+  PICKING_FAILED: "Picking was cancelled. An Admin refunds and cancels the order.",
+  READY_FOR_PICKUP: "Packed. The package waits for its Delivery Worker.",
+  READY_FOR_REDELIVERY: "Back in the warehouse. The package waits for its Delivery Worker.",
+  SHIPPED: "Collected by a Delivery Worker.",
+  OUT_FOR_DELIVERY: "Out for delivery.",
+  DELIVERY_FAILED: "The delivery failed. The package comes back to the warehouse.",
+  AWAITING_WAREHOUSE: "A Delivery Worker brings the package back. The warehouse checks it next.",
+  RETURN_DAMAGED: "The returned package counts as damaged. An Admin refunds and cancels the order.",
+  DELIVERED: "Delivered.",
+  CANCELLED: "Cancelled.",
+};
 
 function stopsOf(o: OrderView): { stops: JourneyStop[]; now: string } {
-  const time = (kind: string) => o.timelineRowList.find((r) => r.kind === kind)?.time ?? null;
+  const time = (kind: string) => o.timelineRowList.filter((r) => r.kind === kind).at(-1)?.time ?? null;
   const rank = RANK[o.orderStatus] ?? 0;
   const cancelled = o.orderStatus === "CANCELLED";
-  const failed = o.orderStatus === "DELIVERY_FAILED";
+  const problem = PROBLEMS.includes(o.orderStatus);
   const labels: Array<[string, string, number | null]> = [
     ["placed", "Placed", o.createdTime],
     ["paid", "Ready for picking", time("READY_FOR_PICKING")],
     ["picking", "Picking", time("PICKING_STARTED")],
     ["packed", "Packed", time("PACKED")],
-    ["shipped", "Picked up", null],
+    ["shipped", "Picked up", time("COLLECTED")],
     ["out", "Out for delivery", null],
-    ["delivered", "Delivered", null],
+    ["delivered", "Delivered", time("DELIVERED")],
   ];
   // The step the order is at: 0 placed … 6 delivered.
   const at = cancelled ? labels.filter(([, , t]) => t !== null).length - 1 : rank;
   const stops: JourneyStop[] = labels.map(([key, label, t], index) => {
     let state: JourneyStop["state"] = index < at ? "done" : index === at ? "current" : "upcoming";
     if (o.orderStatus === "DELIVERED" && index === 6) state = "done";
-    if (failed && index === 5) state = "problem";
+    if (problem && index === at) state = "problem";
     if (cancelled && index === at) state = "ended";
-    return { key, label, state, time: t, note: cancelled && index === at ? "Cancelled" : failed && index === 5 ? "Delivery failed" : null };
+    return { key, label, state, time: state === "upcoming" ? null : t, note: index === at && (cancelled || problem) ? statusLook(o.orderStatus).label : null };
   });
-  const words: Record<string, string> = {
-    READY_FOR_PICKING: "Ready for picking. Nobody started it yet.",
-    PICKING: "Picking is going on.",
-    READY_FOR_PICKUP: "Packed. The package waits in the warehouse for its pickup.",
-    READY_FOR_REDELIVERY: "Back in the warehouse; redelivery is approved. The package needs a new pickup list.",
-    SHIPPED: "Collected by a Delivery Worker.",
-    OUT_FOR_DELIVERY: "Out for delivery.",
-    DELIVERY_FAILED: "The delivery failed. The package comes back to the warehouse.",
-    DELIVERED: "Delivered.",
-    CANCELLED: "Cancelled. Fulfilment does not restart.",
-  };
-  return { stops, now: words[o.orderStatus] ?? "" };
+  return { stops, now: NOW[o.orderStatus] ?? "" };
 }
 
 export function OrderPage() {
@@ -76,19 +82,9 @@ export function OrderPage() {
       ? { to: `/warehouse/tasks/${ref}`, label: "Start picking" }
       : o.orderStatus === "PICKING"
         ? { to: `/warehouse/tasks/${ref}`, label: "Continue picking" }
-        : o.orderStatus === "READY_FOR_PICKUP"
-          ? { to: `/warehouse/tasks/${ref}`, label: "Open packing and pickup" }
-          : o.orderStatus === "READY_FOR_REDELIVERY"
-            ? { to: "/warehouse/pickup-lists", label: "Open pickup lists" }
-            : null;
-
-  const days = Array.from(
-    o.timelineRowList.reduce((map, row) => {
-      const day = formatDate(row.time);
-      map.set(day, [...(map.get(day) ?? []), { time: row.time, text: row.text, actor: null }]);
-      return map;
-    }, new Map<string, Array<{ time: number; text: string; actor: string | null }>>()),
-  ).map(([day, entries]) => ({ day, entries }));
+        : o.canViewPacking
+          ? { to: `/warehouse/history/${ref}/packing`, label: "View packing and pickup" }
+          : null;
 
   const columns: Column<TaskLine>[] = [
     {
@@ -147,7 +143,7 @@ export function OrderPage() {
           <Slip labelledBy="orderActivityTitle">
             <SlipHeader title="Order activity" titleID="orderActivityTitle" />
             <SlipBody>
-              <Timeline days={days} />
+              <Timeline days={groupByDay(o.timelineRowList)} />
             </SlipBody>
           </Slip>
         </div>

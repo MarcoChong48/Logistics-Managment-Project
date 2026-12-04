@@ -100,6 +100,18 @@ export function noticeMessage(type: NotificationType, failure: string | null = n
       return failureMessage(failure);
     case "DELIVERED":
       return "Your order was delivered.";
+    case "READY_FOR_REDELIVERY":
+      return "Your order will be delivered again.";
+    case "CLIENT_ORDER_CANCELLED":
+      return "Your order was cancelled. Your refund is being processed.";
+    case "CLIENT_ORDER_CANCELLED_REFUND_EXISTS":
+      return "Your order was cancelled. A refund for this order had already been started.";
+    case "CLIENT_ORDER_CANCELLED_UNPAID":
+      return "Your order was cancelled. No payment had been received for this order.";
+    case "CLIENT_ORDER_CANCELLED_RECORDED":
+      return "Your order was cancelled.";
+    case "CLIENT_PAYMENT_REFUNDED":
+      return "Your payment is being refunded in full. You can pay for the order again.";
     default:
       return "You have a notification.";
   }

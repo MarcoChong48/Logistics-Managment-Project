@@ -3,7 +3,8 @@ import { Link, useLocation } from "react-router";
 import { ArrowLeft, Download } from "lucide-react";
 import { downloadCsv } from "../api/http";
 import { apiTime, useWorkQuery, type DecidedRow } from "../api/liveWork";
-import { decidedRefundLine, decideShortageCancel, decideShortageWait, loadPickingTasks, loadShortages, loadShortageTarget, loadWarehouseWorkers, reassignPickingTask, shortagePath, type LivePickingRow as PickingRow, type LiveShortageRow as ShortageRow } from "../api/liveCases";
+import type { OrderStatus } from "../api/types";
+import { decidedRefundLine, decideShortageCancel, decideShortageWait, loadPickingFailed, loadPickingTasks, loadShortages, loadShortageTarget, loadWarehouseWorkers, reassignPickingTask, shortagePath, type LivePickingRow as PickingRow, type LiveShortageRow as ShortageRow, type PickingFailedRow } from "../api/liveCases";
 import { Pager } from "../components/Pager";
 import { WorkQueryNotice } from "../components/WorkQueryNotice";
 import {
@@ -27,9 +28,11 @@ import { ConfirmDialog, afterClose } from "../components/ConfirmDialog";
 import { CheckboxField, ReasonField, SelectField, reasonReady } from "../components/form";
 import { SegmentedFilter } from "../components/SegmentedFilter";
 import { CancelFacts } from "../components/CancelFacts";
+import { ChangeStatusDialog } from "../components/ChangeStatusDialog";
+import { BrokenItemLines, PickingFailureLine } from "../components/StuckFacts";
 import { useToast } from "../components/Toast";
 import { useListParams } from "../lib/useListParams";
-import { plainWord } from "../lib/format";
+import { formatMoney, plainWord } from "../lib/format";
 
 const CASE_FILTERS = [
   { value: "OPEN_AND_WAITING", label: "Open and waiting", statuses: ["OPEN", "WAITING_RESTOCK"] },
@@ -48,6 +51,7 @@ type Open =
   | { kind: "wait"; row: ShortageRow }
   | { kind: "cancel"; row: ShortageRow }
   | { kind: "reassign"; row: PickingRow }
+  | { kind: "failed"; row: PickingFailedRow; start: OrderStatus }
   | null;
 
 function shortageText(row: ShortageRow) {
@@ -63,11 +67,13 @@ function shortageText(row: ShortageRow) {
 
 export function WarehouseCasesPage() {
   const toast = useToast();
-  const { values, set } = useListParams({ caseStatus: "OPEN_AND_WAITING", case: "", casePage: "1", taskPage: "1" });
+  const { values, set } = useListParams({ caseStatus: "OPEN_AND_WAITING", case: "", casePage: "1", taskPage: "1", failedPage: "1" });
   const location = useLocation();
   const fromDelivery = (location.state as { from?: string } | null)?.from === "delivery";
   const [keepCases, setKeepCases] = useState<Map<number, ShortageRow>>(new Map());
   const [keepTasks, setKeepTasks] = useState<Map<number, DecidedRow>>(new Map());
+  /** Failed pickings that were decided during this visit, with their new status: the row keeps its place. */
+  const [decidedOrders, setDecidedOrders] = useState<Map<number, OrderStatus>>(new Map());
   const [open, setOpen] = useState<Open>(null);
   const [reason, setReason] = useState("");
   const [tick, setTick] = useState(false);
@@ -77,9 +83,12 @@ export function WarehouseCasesPage() {
   const [downloading, setDownloading] = useState(false);
   const casePage = Number(values.casePage) || 1;
   const taskPage = Number(values.taskPage) || 1;
+  const failedPage = Number(values.failedPage) || 1;
   const target = Number(values.case) || 0;
   const casesResult = useWorkQuery(useCallback(() => loadShortageTarget(values.caseStatus, casePage, target), [values.caseStatus, casePage, target]));
   const tasksResult = useWorkQuery(useCallback(() => loadPickingTasks(taskPage), [taskPage]));
+  const failedResult = useWorkQuery(useCallback(() => loadPickingFailed(failedPage), [failedPage]));
+  const failed = failedResult.data;
   const counts = useWorkQuery(loadFilterCounts);
   const choosingWorker = open?.kind === "reassign";
   const workers = useWorkQuery(useCallback(() => choosingWorker ? loadWarehouseWorkers() : Promise.resolve([]), [choosingWorker]));
@@ -214,16 +223,20 @@ export function WarehouseCasesPage() {
       cell: (r) => {
         const ref = r.order.orderReference;
         if (r.c.caseStatus !== "OPEN" && r.c.caseStatus !== "WAITING_RESTOCK") return <Empty />;
+        // The server refuses to wait while the order itself needs a decision.
+        const isStopped = r.order.orderStatus === "PICKING_FAILED" || r.order.orderStatus === "RETURN_DAMAGED";
+        const why = `stopped-${r.c.shortageCaseID}`;
         return (
           <div className="flex flex-wrap gap-2">
             {r.c.caseStatus === "OPEN" && (
-              <Button small aria-label={`Wait for restock for order ${ref}`} onClick={() => start({ kind: "wait", row: r })}>
+              <Button small blocked={isStopped} aria-describedby={isStopped ? why : undefined} aria-label={`Wait for restock for order ${ref}`} onClick={() => start({ kind: "wait", row: r })}>
                 Wait for restock
               </Button>
             )}
             <Button small level="danger" aria-label={r.isPaid ? `Cancel and refund order ${ref}` : `Cancel order ${ref}`} onClick={() => start({ kind: "cancel", row: r })}>
               {r.isPaid ? "Cancel and refund" : "Cancel order"}
             </Button>
+            {isStopped && r.c.caseStatus === "OPEN" && <p id={why} className="w-full text-small text-ink-muted">Decide the {r.order.orderStatus === "PICKING_FAILED" ? "failed picking" : "damaged return"} first.</p>}
           </div>
         );
       },
@@ -294,13 +307,65 @@ export function WarehouseCasesPage() {
     },
   ];
 
+  const failedColumns: Column<PickingFailedRow>[] = [
+    {
+      key: "order",
+      title: "Order",
+      mobile: "title",
+      cell: (r) => (
+        <>
+          <TextLink to={`/admin/orders/${r.order.orderID}`} state={{ from: "warehouse" }}>
+            {r.order.orderReference}
+          </TextLink>
+          <CellSub className="font-normal tabular">{formatMoney(r.order.totalAmount)}</CellSub>
+        </>
+      ),
+    },
+    {
+      key: "why",
+      title: "Why picking failed",
+      mobile: "wide",
+      className: "min-w-[280px]",
+      cell: (r) => (r.facts?.pickingFailure ? <PickingFailureLine failure={r.facts.pickingFailure} /> : <Empty />),
+    },
+    {
+      key: "items",
+      title: "Broken or missing",
+      mobile: "wide",
+      className: "min-w-[220px]",
+      cell: (r) => (r.facts?.brokenItems.length ? <BrokenItemLines items={r.facts.brokenItems} /> : <Empty />),
+    },
+    {
+      key: "actions",
+      title: "Actions",
+      mobile: "actions",
+      className: "min-w-[280px]",
+      cell: (r) => {
+        const newStatus = decidedOrders.get(r.order.orderID);
+        if (newStatus) return <div data-decided-cell><StatusBadge word={newStatus} /></div>;
+        const label = r.facts?.refundable === 0 ? "Cancel order" : "Refund and cancel";
+        return (
+          <div className="flex flex-wrap gap-2">
+            <Button small className="whitespace-nowrap" aria-label={`Pick again: order ${r.order.orderReference}`} onClick={() => start({ kind: "failed", row: r, start: "READY_FOR_PICKING" })}>
+              Pick again
+            </Button>
+            <Button small level="danger" className="whitespace-nowrap" aria-label={`${label}: order ${r.order.orderReference}`} onClick={() => start({ kind: "failed", row: r, start: "CANCELLED" })}>
+              {label}
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+
+  const toDecide = openCount === undefined || !failed ? undefined : openCount + failed.total - decidedOrders.size;
   const returnFocus = () => (focusAfter.current ? document.querySelector<HTMLElement>(focusAfter.current) : null);
 
   return (
     <>
       <PageHeader
         title="Warehouse cases"
-        count={openCount === undefined || waitingCount === undefined ? undefined : openCount === 0 ? `Nothing waits for a decision. ${waitingCount} waiting for restock.` : `${openCount} open, ${waitingCount} waiting for restock`}
+        count={toDecide === undefined || waitingCount === undefined ? undefined : toDecide === 0 ? `Nothing waits for a decision. ${waitingCount} waiting for restock.` : `${toDecide} ${toDecide === 1 ? "needs" : "need"} a decision, ${waitingCount} waiting for restock`}
         back={
           fromDelivery ? (
             <Link to="/admin/delivery-cases" className="inline-flex min-h-10 items-center gap-1.5 text-label font-semibold text-teal hover:text-teal-hover hover:underline">
@@ -310,6 +375,22 @@ export function WarehouseCasesPage() {
           ) : undefined
         }
       />
+
+      {failedResult.error && <Slip className="mb-5"><WorkQueryNotice {...failedResult} /></Slip>}
+      {failed && failed.total > 0 && (
+        <Slip labelledBy="pickingFailedTitle" className="mb-5">
+          <SlipHeader title="Picking failed" titleID="pickingFailedTitle" count={failed.total} />
+          <DataTable
+            cardsUntil="xl"
+            label="Orders whose picking failed"
+            columns={failedColumns}
+            rows={failed.rows}
+            rowKey={(r) => r.order.orderID}
+            rowProps={(r) => ({ id: `row-failed-${r.order.orderID}`, className: decidedOrders.has(r.order.orderID) ? "lms-decided-row" : undefined })}
+          />
+          {failed.pageCount > 1 && <Pager label="Pages of failed pickings" page={failed.page} pageCount={failed.pageCount} onPage={(n) => { setDecidedOrders(new Map()); set({ failedPage: String(n) }); }} />}
+        </Slip>
+      )}
 
       <Slip labelledBy="shortageTitle">
         <SlipHeader
@@ -397,10 +478,26 @@ export function WarehouseCasesPage() {
           onSuccess={(r) => { if (r.data) saveCase(open.row, r.data, true); }}
         >
           <FactList facts={[["Shortage", <span key="s">{shortageText(open.row)}</span>]]} />
-          <CancelFacts orderID={open.row.order.orderID} isPaid={open.row.isPaid} />
+          <CancelFacts isPaid={open.row.isPaid} />
           <CheckboxField label="Warehouse has recorded the stock correction for this case" checked={tick} onChange={setTick} />
           <ReasonField value={reason} onChange={setReason} />
         </ConfirmDialog>
+      )}
+
+      {open?.kind === "failed" && (
+        <ChangeStatusDialog
+          orderID={open.row.order.orderID}
+          reference={open.row.order.orderReference}
+          status={open.row.order.orderStatus}
+          start={open.start}
+          onClose={() => setOpen(null)}
+          returnFocus={returnFocus}
+          onDone={(newStatus) => {
+            setDecidedOrders((previous) => new Map(previous).set(open.row.order.orderID, newStatus));
+            focusAfter.current = `#row-failed-${open.row.order.orderID} a`;
+            setOpen(null);
+          }}
+        />
       )}
 
       {open?.kind === "reassign" && (

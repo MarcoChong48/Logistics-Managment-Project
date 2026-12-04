@@ -86,8 +86,8 @@ export function MyOrdersPage() {
       title: "Next step",
       mobile: "wide",
       cell: (r) => (
-        <TextLink to={`/warehouse/tasks/${encodeURIComponent(r.orderReference)}`} aria-label={`Open packing and pickup of order ${r.orderReference}`}>
-          Open packing and pickup
+        <TextLink to={`/warehouse/tasks/${encodeURIComponent(r.orderReference)}`} aria-label={`View packing and pickup of order ${r.orderReference}`}>
+          View packing and pickup
         </TextLink>
       ),
     },
@@ -124,7 +124,7 @@ export function MyOrdersPage() {
         <Slip labelledBy="packedTodayTitle">
           <SlipHeader title="Packed today" titleID="packedTodayTitle" count={packed.length} />
           {packed.length === 0 ? (
-            <p className="px-4 py-4 text-small text-ink-muted md:px-5">Nothing packed yet today. The orders you pack appear here, ready for a pickup list.</p>
+            <p className="px-4 py-4 text-small text-ink-muted md:px-5">Nothing packed yet today. The orders you pack appear here, ready for pickup.</p>
           ) : (
             <DataTable columns={packedColumns} rows={packed} rowKey={(r) => `${r.orderReference}-${r.time}`} label="Orders packed today" />
           )}

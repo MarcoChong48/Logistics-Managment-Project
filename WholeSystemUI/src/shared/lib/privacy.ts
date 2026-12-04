@@ -45,13 +45,12 @@ export function hidePrivateValue(text: string | null): string | null {
 }
 
 /**
- * How a scanned text is shown (MASTER 12.14): a product, package, order or list code as it is, anything else as
+ * How a scanned text is shown (MASTER 12.14): a product, package or order code as it is, anything else as
  * "[unknown code]", so a phone number or a tracking number a scanner picked up never appears on a page.
  */
 export function displayCode(text: string): string {
   const code = text.trim();
   if (/^(SKU|TEST|PKG|ORD)-[A-Z0-9][A-Z0-9-]{0,60}$/.test(code)) return code;
-  if (/^PL-[0-9a-f-]{8,40}$/i.test(code)) return code;
   return "[unknown code]";
 }
 

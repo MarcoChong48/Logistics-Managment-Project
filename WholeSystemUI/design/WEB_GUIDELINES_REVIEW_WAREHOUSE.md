@@ -70,3 +70,23 @@ The words follow MASTER Section 13 and its Section 19.3 entries: verbs and the t
 "Create list of 2 packages", "Record restock"), errors that name the fix ("Put it back and scan the next item.",
 "Count the units of SKU-1062 first."), counts in numerals with singular and plural spelled out, no exclamation
 marks, no "we"; no city, region or time zone in labels or sample data (brief 3.6).
+
+---
+
+# Review of the changes of 2026-12-03 (done 2026-12-04)
+
+Rules fetched again on 2026-12-04 from the same address. Reviewed: the new and changed files of `src/warehouse/` and
+`src/shared/components/` (`PackageLabel`, `ChangedByAdmin`, `QRLabel`, `Timeline`, `Dialog`). **0 high, 3 medium, 4 low.** Every medium
+finding is fixed.
+
+```text
+src/shared/components/Dialog.tsx - medium - focus was lost when the button that opened a window is gone after the change → fixed: it goes to the page
+src/warehouse/components/StockDialog.tsx, CancelPicking.tsx - medium - a refusal did not move focus to its field → fixed
+src/shared/components/ChangedByAdmin.tsx - medium - outline-none on an element that takes focus → fixed: the normal focus ring shows
+src/warehouse/components/PackageCell.tsx - low - package codes could be auto-translated → fixed: translate="no"
+src/warehouse/pages/ReadyForPickupPage.tsx - low - up to 200 rows are not virtualized → kept: a warehouse has far fewer packages waiting
+src/warehouse/pages/CheckReturnPage.tsx - low - typed counts warn before a reload, not before a link inside the app → kept, as on every form of the app
+all pages - low - headings in sentence case, not Title Case → kept: MASTER Section 13.3
+```
+
+The accessibility scan (`tests/a11y_scan.py warehouse`) is clean on 30 pages at 390 and 1440 px.

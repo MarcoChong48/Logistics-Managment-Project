@@ -5,10 +5,10 @@
 //
 // The base world is the AdminWebApp sample world (seed.ts, copied unchanged), so every order has the same
 // reference, items, amounts and state as on the Admin pages. clientWorld.ts adds what the Client pages need;
-// warehouseWorld.ts adds what the Warehouse pages need (pickup list rows, return receipts, stock changes,
-// worker notifications, picking commands), without changing what the Client pages show; deliveryWorld.ts adds
-// what the Delivery pages need (list assignments, proofs, worker notifications, saved Delivery changes), without
-// changing what the Client and Warehouse pages show.
+// warehouseWorld.ts adds what the Warehouse pages need (return receipts, stock changes, worker notifications,
+// picking commands), without changing what the Client pages show; deliveryWorld.ts adds what the Delivery pages
+// need (proofs, worker notifications, saved Delivery changes), without changing what the Client and Warehouse pages show; changesWorld.ts adds the order statuses, package assignments and
+// stock history of the changes of 2026-12-03.
 
 import { useSyncExternalStore } from "react";
 import type {
@@ -39,21 +39,16 @@ import { createSampleWorld } from "./seed";
 import { extendForClient } from "./clientWorld";
 import { extendForWarehouse, type WarehouseRows } from "./warehouseWorld";
 import { extendForDelivery, type DeliveryRows } from "./deliveryWorld";
-
-export interface PickupList {
-  pickupListID: number;
-  /** The Delivery Worker who claimed the list (null while it is open). */
-  claimedBy: string | null;
-  /** OPEN was added for the Warehouse pages (a list nobody claimed yet). */
-  status: "OPEN" | "CLAIMED" | "CLOSED";
-}
+import { extendForChanges } from "./changesWorld";
 
 /** Switches of the stand-in that the Test tools set, so a tester can see the rare answers of the backend. */
 export interface StandInSwitches {
   /** The next Create Order request is saved, but its answer is lost (the browser stops waiting). */
   loseNextOrderAnswer: boolean;
-  /** Warehouse: the next picking change (scan, reversal, packing, pickup list) is saved, but its answer is lost. */
+  /** Warehouse: the next change that carries a request ID, or the next packing, is saved, but its answer is lost. */
   loseNextPickingAnswer?: boolean;
+  /** Client: what an Admin does while the client pays with a test card. */
+  beforeNextPayment?: (() => void) | null;
 }
 
 export interface Database {
@@ -73,7 +68,6 @@ export interface Database {
   auditLog: AuditLogRow[];
   securityLog: SecurityLogRow[];
   pickingScans: PickingScanRow[];
-  pickupLists: PickupList[];
   logCleanup: LogCleanupRun | null;
   session: Session | null;
   /** Why the last session ended (a login notice such as LOGGED_OUT), so every page that sends the person
@@ -93,7 +87,7 @@ export interface Database {
   delivery: DeliveryRows;
 }
 
-export const db: Database = extendForDelivery(extendForWarehouse(extendForClient(createSampleWorld())));
+export const db: Database = extendForChanges(extendForDelivery(extendForWarehouse(extendForClient(createSampleWorld()))));
 
 let version = 0;
 const listeners = new Set<() => void>();

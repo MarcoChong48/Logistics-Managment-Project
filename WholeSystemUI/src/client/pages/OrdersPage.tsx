@@ -1,30 +1,33 @@
 // My orders (work page, MASTER 11.1 and DESIGN_PLAN_CLIENT 4.2): every order of the client, those that need
 // the client first, a segmented filter with counts and 20 rows a page; the filter and page live in the address.
 
+import type { ReactNode } from "react";
 import { ClipboardList, PackagePlus, RefreshCw } from "lucide-react";
 import { useLocation } from "react-router";
 import { Button, ButtonLink, CellMain, CellSub, EmptyState, Flag, InlineMessage, PageHeader, Slip, SlipHeader, StatusBadge, TextLink, TimeText } from "../../shared/components/ui";
 import { DataTable, type Column } from "../../shared/components/DataTable";
 import { Pager } from "../../shared/components/Pager";
 import { SegmentedFilter } from "../../shared/components/SegmentedFilter";
+import { keepCodes } from "../../shared/lib/keepCodes";
 import { useListParams } from "../../shared/lib/useListParams";
 import { useLoad } from "../../shared/lib/useLoad";
 import { now } from "../../shared/lib/clock";
-import { formatMoney, formatTime, plural } from "../../shared/lib/format";
+import { formatMoney, plural } from "../../shared/lib/format";
 import { readAllClientOrders } from "../api/client";
 import type { OrderSummary } from "../api/types";
-import { chooseLink, needsFirst, orderGroups, orderLink, payLink } from "../lib/orderGroups";
-import { timeLeft } from "../lib/orderView";
+import { needsFirst, orderGroups, orderLink, payLink } from "../lib/orderGroups";
+import { detailsCanChange, statusNote, timeLeft } from "../lib/orderView";
 import { LoadFailed, PageLoading } from "../components/PageStates";
 
 const PAGE_SIZE = 20;
 type Show = "needs" | "progress" | "delivered" | "cancelled" | "all";
 
-function statusLine(order: OrderSummary): string | null {
+function statusLine(order: OrderSummary): ReactNode {
   if (order.orderStatus === "AWAITING_PAYMENT" && order.paymentDeadline) {
-    return order.paymentDeadline > now() ? `Pay by ${formatTime(order.paymentDeadline)}, ${timeLeft(order.paymentDeadline, now())}` : "The payment deadline has passed";
+    if (order.paymentDeadline <= now()) return "The payment deadline has passed";
+    return <>Pay by <TimeText time={order.paymentDeadline} />, {timeLeft(order.paymentDeadline, now())}</>;
   }
-  return order.stepNote;
+  return order.stepNote ?? statusNote(order.orderStatus);
 }
 
 export function StepButton({ order }: { order: OrderSummary }) {
@@ -35,10 +38,10 @@ export function StepButton({ order }: { order: OrderSummary }) {
       </ButtonLink>
     );
   }
-  if (order.clientStep === "CHOOSE") {
+  if (detailsCanChange(order.orderStatus)) {
     return (
-      <ButtonLink small className="whitespace-nowrap" to={chooseLink(order.orderReference)} aria-label={`Choose the next step of order ${order.orderReference}`}>
-        Choose next step
+      <ButtonLink small className="whitespace-nowrap" to={orderLink(order.orderReference)} aria-label={`Check delivery details of order ${order.orderReference}`}>
+        Check delivery details
       </ButtonLink>
     );
   }
@@ -56,7 +59,7 @@ const COLUMNS: Column<OrderSummary>[] = [
     mobile: "title",
     cell: (o) => (
       <div>
-        <TextLink to={orderLink(o.orderReference)}>{o.orderReference}</TextLink>
+        <TextLink to={orderLink(o.orderReference)}>{keepCodes(o.orderReference)}</TextLink>
         <CellSub>
           Placed <TimeText time={o.createdAt} />
         </CellSub>
@@ -73,7 +76,7 @@ const COLUMNS: Column<OrderSummary>[] = [
           <StatusBadge word={o.orderStatus} />
           {o.clientStep && <Flag family="turn">Needs you</Flag>}
         </CellMain>
-        {statusLine(o) && <CellSub className="font-normal">{statusLine(o)}</CellSub>}
+        {statusLine(o) && <CellSub className="font-normal text-pretty">{statusLine(o)}</CellSub>}
       </div>
     ),
   },

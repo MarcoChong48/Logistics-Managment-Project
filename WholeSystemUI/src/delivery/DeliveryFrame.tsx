@@ -18,7 +18,7 @@ export function DeliveryFrame() {
   const workspace = useDeliveryWorkspace();
   const showTestTools = !DELIVERY_LIVE && db.testModeIsEnabled;
   const counts = workspace.data ? countsOf(workspace.data, startOfToday()) : null;
-  const pickup = counts?.pickup ?? 0;
+  const toCollect = counts?.toCollect ?? 0;
   const deliveries = counts?.deliveries ?? 0;
   const returns = counts?.returns ?? 0;
 
@@ -28,7 +28,7 @@ export function DeliveryFrame() {
       {
         label: "Work to do",
         entries: [
-          { to: "/delivery/pickup", label: "Pickup", icon: <PackageCheck aria-hidden="true" className={ICON} />, counter: pickup, counterLabel: `Pickup, ${pickup} waiting` },
+          { to: "/delivery/collect", label: "Collect", icon: <PackageCheck aria-hidden="true" className={ICON} />, counter: toCollect, counterLabel: `Collect, ${toCollect} waiting` },
           { to: "/delivery/deliveries", label: "My deliveries", icon: <Truck aria-hidden="true" className={ICON} />, counter: deliveries, counterLabel: `My deliveries, ${deliveries} to do` },
           { to: "/delivery/returns", label: "Returns", icon: <Undo2 aria-hidden="true" className={ICON} />, counter: returns, counterLabel: `Returns, ${returns} to bring back` },
         ],
@@ -43,7 +43,7 @@ export function DeliveryFrame() {
       },
       ...(showTestTools ? [{ label: "Testing", entries: [{ to: "/delivery/test-tools", label: "Test tools", icon: <FlaskConical aria-hidden="true" className={ICON} /> }] }] : []),
     ],
-    [pickup, deliveries, returns, showTestTools],
+    [toCollect, deliveries, returns, showTestTools],
   );
 
   const delivered = counts?.deliveredToday ?? 0;

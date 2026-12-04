@@ -869,7 +869,7 @@ leaves the window. A row with nothing to change shows a muted line instead ("You
 - **How to use** (`HowToUse.tsx`): a disclosure with worded lines.
 - **QR label** (`QRLabel.tsx`): the QR code of a SKU with the SKU and the name under it, "Print label".
 
-### 12.14 Scan box (for Warehouse and Delivery pages; not built yet)
+### 12.14 Scan box (`WholeSystemUI/src/shared/components/ScanBox.tsx`)
 
 The place where a code is scanned or typed.
 
@@ -884,7 +884,7 @@ The place where a code is scanned or typed.
 - Under it "Last scans" (up to five): time, code and the result badge (Accepted, Rejected, Reversed).
 - Codes that are not known are shown as "[unknown code]", never as the raw scanned text.
 
-### 12.15 Capture box (for Delivery pages; not built yet)
+### 12.15 Capture box (`WholeSystemUI/src/shared/components/CaptureBox.tsx`)
 
 The place where photo or signature proof appears.
 
@@ -896,17 +896,17 @@ The place where photo or signature proof appears.
 - The rule "signature or photo" decides the record button: blocked, with the reason "Add a signature or a
   photo first.". Drawing needs a pointer, so the photo is always offered as the other way.
 
-### 12.16 Quantity field in a row (not built yet)
+### 12.16 Quantity field in a row (`WholeSystemUI/src/shared/components/QuantityField.tsx`)
 
 A number field 96 px wide (full width on cards), the number right-aligned and tabular, `inputMode="numeric"`,
 16 px text on phones, its limit as a help line ("Up to 3"). An error stands under its row.
 
-### 12.17 Summary (not built yet)
+### 12.17 Summary (`WholeSystemUI/src/shared/components/Summary.tsx`)
 
 Lines of a name and an amount (an order before payment): names left, amounts right-aligned and tabular, the
 total last, bold, above a `line-strong` rule ("Total HKD 285.00"). Money as in Section 13.5.
 
-### 12.18 Notice list (not built yet)
+### 12.18 Notice list (`WholeSystemUI/src/shared/components/NoticeList.tsx`)
 
 Messages to the person who is logged in, inside one card: each notice is a row with its title (bold), the flag
 "New" while unread, one line of text (muted) and its time on the right. The row is a link to the thing it is
@@ -1207,21 +1207,881 @@ families, new flags, new words for the glossary, and new rules. Format of an ent
 
 The Admin pages are the reference build; everything in Sections 1 to 18 is used there.
 
+**Changes of 2026-12-03 (status change, package assignment, cases by stage, notifications)**
+
+The owner asked for these changes after testing the four workspaces together (`GrandProject/WholeSystemUI/changes/
+CHANGE_PLAN.md`). The pages are built in `GrandProject/ChangesPreview/frontend/`. Step A used the `ui-ux-pro-max` skill only
+for what this file did not cover: a window that works out what a change would do before it is made, a select whose options are
+grouped or cannot be chosen, and a list of messages for an Admin. Its guidance is folded into the entries below: a result that is
+worked out again keeps its place and its size; one whole message says that it is ready; the confirm button names the thing and the
+result; a choice that is not possible says why where it is chosen. It had no entry for "somebody else changed this meanwhile", so
+that rule follows Section 13.4. Nothing here changes a token or an existing rule. The thirteen order statuses, the package ID and
+the words that all staff roles share are in the entries "all staff roles" of Section 19.3.
+
+> **2026-12-05, Admin, Sections 10.1 and 11:** the menu group "Work to do" holds "Warehouse cases" (counter: open shortage cases and
+> orders whose picking failed), "Delivery cases" (counter: damaged returns and packages that wait for a Delivery Worker), "Refunds" and
+> "Notifications" (counter: unread messages). Each counter counts what its page lists first. Notifications never count as cases, so the
+> Today block and the Dashboard leave them out. New page: Notifications (`#/admin/notifications`, list page, notice list of Section 12.18);
+> opening the order of a notice marks it as read. File: `src/components/Frame.tsx`.
+
+> **2026-12-05, Admin, new part "Decision band":** what waits for the Admin on one thing, as the first block of its page: an order whose
+> picking failed, a damaged return, or a package without a Delivery Worker. The apricot-tint block of today's progress (Section 12.11) with a
+> title that names the state, what happened (who, when, why), the broken or missing items, and the decision as one or two buttons ("Pick again",
+> "Refund and cancel"). At most one per page. Why new: a message (12.9) answers something the person did, and a note states a rule; neither holds
+> a decision. Files: `src/components/DecisionBand.tsx`, `StuckFacts.tsx` (the same facts in the rows of the case pages).
+
+> **2026-12-05, Admin, new part "Change status window":** a wide window that sets an order to any status. From top to bottom: the change itself as
+> two status badges with an arrow; "New status", a select in four groups (Payment, Warehouse, Delivery, Finished); the worker, where one is needed;
+> "What this changes", the server's sentences with arrows, a refund in bold; the reason. The list keeps its place and its height while it is worked
+> out again, and one message says when it is ready. The confirm button names the result ("Set to Ready for pickup", "Refund and cancel", "Cancel
+> order") and is red when money goes back or the order is cancelled; the dismiss button always says "Close". When the order changed meanwhile, the
+> window says so, loads the new state and keeps the typed reason. File: `src/components/ChangeStatusDialog.tsx`, opened from the order page,
+> Warehouse cases and Delivery cases.
+
+> **2026-12-05, Admin, Section 12.5 (select):** options can stand in named groups. An option that cannot be chosen now stays in the list, switched
+> off, and says why in its own words ("Shipped: no Delivery Worker is active"). File: `src/components/form.tsx`.
+
+> **2026-12-05, Admin, Sections 4.2 and 4.4:** flag **Needs you** (Turn) in place of "Open case" on Orders: an open shortage case, a picking that
+> failed, a damaged return, or a package that waits for a Delivery Worker. Flag **Set by an Admin, no proof** (Closed): the order is Delivered without a
+> photo or signature. Flag **Failed 2 times** (Problem) in place of "Review". Where a package is: `RECIPIENT` "With the client" (Done). A payment that an
+> Admin recorded reads "Paid: recorded by an Admin". Gone with the client requests: "Final review" and "Reminder due".
+
+> **2026-12-05, Admin, Section 12.11 (route):** what leaves the main line stands under it. "Picking failed" hangs under "Picking". A failed delivery travels
+> back under the line from right to left, as the package does: Delivery failed, Awaiting Warehouse, Ready for redelivery; "Return damaged" hangs under
+> Awaiting Warehouse, where the check happens. On phones they are indented under their stop. File: `src/components/Route.tsx`.
+
+> **2026-12-05, Admin, Section 12.11 (journey):** the journey of an order follows its status, because an Admin can set an order back: steps after the
+> current one are not reached yet, also when their times exist from before, and of several payments and attempts the newest counts. The "Now:" line names
+> the worker who acts next. In the timeline an Admin's status change is bold, with its reason under it. Files: `src/lib/journey.ts`, `Timeline.tsx`.
+
+> **2026-12-05, Admin, Section 11.3 (order page):** the package ID is the largest value of the card "Delivery" (22/28). Cards that only old orders fill
+> (client requests, shortage cases, broken items) show only when they hold something.
+
+> **2026-12-05, Admin, Section 12.4 (long references):** an order reference of the live system has 40 characters. A link of such a reference may break and
+> keeps a width of 21 characters, so it takes two lines. File: `src/components/ui.tsx` (`TextLink`).
+
+> **2026-12-05, Admin, Section 13.2:** verbs added: Change status, Set to …, Refund and cancel, Pick again, Assign Delivery Worker, Change Delivery Worker,
+> Mark as read. Gone: Record request, Approve redelivery, Approve cancellation, Reject, Send reminder. The shortage case keeps "Cancel and refund", as the
+> Admin plan names it.
+
 ### 19.2 Client
 
-(None yet.)
+Built in `GrandProject/WholeSystemUI/` (pages in `src/client/pages/`, Client-only parts in
+`src/client/components/`, parts that other roles can reuse in `src/shared/components/`). Step A used the
+`ui-ux-pro-max` skill only for checkout, the order form, notices and the choice after a failed delivery; its
+guidance (feedback after every submit, keep what was typed after a refusal, an idempotency key so a double
+click makes one order, a problem list that leads to each field, a clear next step after every error, one
+atomic live message per change) is folded into the entries below. Nothing here changes a token or an
+existing rule.
+
+**Frame and pages**
+
+> **2026-11-23, Client, Sections 10.1 and 11:** the Client frame has the wordmark "LMS Client" and the menu
+> "Client pages": the start page "Overview" (no group label); the group "Orders" with "My orders",
+> "Place an order" and "Notifications"; the group "Account" with "Account settings"; "Testing" with
+> "Test tools" (test mode only). "Orders" is the Client's "Work to do" group (Section 10.1), so its counters
+> are allowed: "My orders" counts the orders that need the client (an order to pay, or a failed delivery
+> that is back at the warehouse and waits for the client's choice), "Notifications" counts the unread
+> notices ("Notifications, 2 unread"). A client has no daily work to count, so the frame has no Today block;
+> the Overview shows the progress of each order instead. Pages: Overview (start page), My orders (work
+> page), Order (detail page), Pay for order (form page), Place an order (form page), Notifications (list
+> page), Account settings, Test tools. File: `src/client/ClientFrame.tsx` on `src/shared/components/Frame.tsx`.
+
+> **2026-11-23, Client, Section 9.3:** phones first. On the order form the summary stands under the form
+> below 1024 px, so a sticky **total bar** (below) keeps the total and the way to the main button in view.
+> The one main action of a page (pay, choose redelivery, place order) is in the first screen of the page or
+> one tap away through the total bar.
+
+**Status words, flags and labels (Section 4)**
+
+> **2026-11-23, Client, Section 4.2:** new stored words of the Client endpoints. Payment attempt
+> `ENDED_UNPAID` "Ended unpaid" (Closed); `REFUND_REQUIRED` "Refund required" (Waiting);
+> `RECONCILIATION_REQUIRED` "Being checked" (Waiting; plain words because clients never see internal names,
+> Section 13.1). Refund `COMPLETED` (the Client API's word for a confirmed refund) "Refunded" (Done), the
+> same words as `REFUNDED`, because it is the same fact; refund `CANCELLED` "Cancelled" (Closed). Delivery
+> attempt outcome `DELIVERED` "Delivered" (Done) and `FAILED` "Failed" (Problem). Used in
+> `src/shared/lib/status.ts` and on the Order page.
+
+> **2026-11-23, Client, Section 4.2:** a delivery attempt that is still running (`IN_PROGRESS`) shows the
+> plain text "On the way" without a badge, because Section 4.2 makes `IN_PROGRESS` always Warehouse and a
+> blue badge would say the package is in the warehouse. See "Proposed change" below.
+
+> **2026-11-23, Client, Section 4.4:** flag **Needs you** (Turn): an order that waits for the client's own
+> step (pay before the deadline, or choose redelivery or cancellation after a failed delivery that is back at
+> the warehouse). It stands beside the order badge in My orders and on the Overview. On every other role's
+> pages these orders carry no flag (Section 4.3: Turn depends on the reader).
+
+> **2026-11-23, Client, Section 4.5:** a client request after a failed delivery shows its stored words
+> (Pending, Approved, Rejected, Withdrawn) inside the choice card of the Order page; in lists it is a sub-line
+> of the order badge ("Redelivery requested, waiting for review"), never a second badge.
+
+> **2026-11-23, Client, Section 13.7:** titles of notices (plain text, never badges): `PAYMENT_CONFIRMED`
+> "Payment confirmed", `SHIPPED` "Shipped", `DELIVERY_FAILED` "Delivery failed", `DELIVERED` "Delivered",
+> `GENERAL` "Notice". Tracking events in client words: "Order placed", "Picking started", "Packed",
+> "Package ready", "Picked up for delivery", "Back at the warehouse", "Out for delivery", "Delivered",
+> "Delivery failed", "Delivery attempt ended". A failed attempt shows the standard reason of the backend
+> ("The recipient was unavailable."), never the Delivery Worker's note.
+
+**Parts**
+
+> **2026-11-23, Client, Section 12.16:** the quantity field in a row is built:
+> `src/shared/components/QuantityField.tsx`. 96 px wide in a table, full width on a card, the number
+> right-aligned and tabular, `inputMode="numeric"`, its limit as help ("Up to 12"), the error under its row.
+> It is named with its row ("Quantity of Stoneware mug, 350 ml, oat"). Empty means "not in the order".
+
+> **2026-11-23, Client, Section 12.17:** the summary is built: `src/shared/components/Summary.tsx`. Lines of
+> a name with its quantity and the amount, a `line-strong` rule, "Total" bold with the amount, and an
+> optional note under it ("The total includes delivery."). Used on Place an order, Pay for order and Order.
+
+> **2026-11-23, Client, Section 12.18:** the notice list is built: `src/shared/components/NoticeList.tsx`.
+> Each notice row: the title (bold), the flag "New" while unread, one line of text (muted), its time on the
+> right, a text link to its order ("Open order ORD-10229") and, while unread, a small quiet button
+> "Mark as read" named with its notice. Because the row holds a button, the row itself is not a link (a card
+> is never clickable as a whole, Section 12.2); the link and the button are its two targets. "Mark all as
+> read" is a quiet button in the card header. Unread rows have no tint: the flag carries the fact.
+
+> **2026-11-23, Client, new part "Total bar":** a sticky bar at the bottom of the screen below 1024 px on
+> Place an order: the item count, the total (tabular, bold) and a secondary button link "Review and place
+> order" that jumps to the summary card (it is not a second main button). White surface, a `line` hairline
+> above, `shadow-raised`, the page keeps 72 px free at its end so nothing hides under it. It appears only
+> while the order has at least one item. Why: on a phone the summary and its main button are far below the
+> product list. File: `src/client/components/TotalBar.tsx`.
+
+> **2026-11-23, Client, new part "Checkout box":** the payment card of Pay for order. It shows one of these
+> states, each with its words and at most one main button: not started ("Pay HKD 125.00"); open, with
+> "Held for you until 09:44" and the minutes left (the last two minutes on an apricot pill, as the session
+> timer); checking ("Checking your payment…", a spinner, no button); accepted (a done message and the link
+> to the order); declined (an error message, the hold stays, "Try another card"); ended (the hold ended,
+> "Start the payment again"); not available ("Online payment is not switched on yet."). A payment is shown
+> as accepted only after the payment provider confirmed it; coming back from the payment page confirms
+> nothing. File: `src/client/components/CheckoutBox.tsx`.
+
+> **2026-11-23, Client, new part "Test payment page" (test mode only):** a window that stands in for the
+> payment provider's own page while no provider is connected: the flag "Test mode", the amount, "Pay with
+> test card" (main), "Use a declined test card" and "Leave the payment page". It is not a test button on a
+> work page (Section 2.1): it replaces an outside page that the stand-in cannot open. On the live backend the
+> provider's hosted page takes its place. File: `src/client/components/TestPaymentWindow.tsx`.
+
+> **2026-11-23, Client, new part "Choice card":** on the Order page of a failed delivery, the card
+> "Choose what happens next": the standard failure reason, where the package is, the delivery details this
+> order will use (with "Change delivery details" for this order only), "Request redelivery" (main) and
+> "Request cancellation" (danger outline), each opening a confirm window. Before the package is back the two
+> buttons are blocked with the reason ("The package is not back at the warehouse yet."); while a request
+> waits, the card shows it with its badge. File: `src/client/components/ChoiceCard.tsx`.
+
+> **2026-11-23, Client, new part "Problem list":** after a refused save of a form page, the message place
+> above the main button lists every problem as a link that moves focus to its field ("Quantity of Gel pens:
+> type a number from 1 to 5."), and focus moves to the first field to fix (Section 11.4). Inline errors stay
+> under their fields. File: `src/shared/components/ProblemList.tsx`.
+
+> **2026-11-23, Client, new part "Result card":** the card that replaces a form after it succeeded and the
+> next step matters more than the form (Place an order): a pale green circle with a tick (as All clear), the
+> title naming the result ("Order ORD-10266 is placed"), a fact list, and the next step as the one main
+> button ("Pay HKD 285.00"), with secondary links. File: `src/shared/components/ResultCard.tsx`.
+
+> **2026-11-23, Client, Section 12.11:** the order progress line on the Overview: the order reference, its
+> badge, "Step 5 of 7" and a teal progress bar of the seven steps of Section 12.11's journey, each line a
+> link to the order. Counted from the order's real state; a failed delivery or a cancelled order is not drawn
+> as progress.
+
+**Words and rules**
+
+> **2026-11-23, Client, Section 13.7:** glossary words of the Client pages: "Delivery details" (recipient
+> name, contact phone and full delivery address of one order), "Saved delivery details" (the client's
+> defaults, which fill in new orders and never change placed orders), "Payment deadline" (24 hours after the
+> order was placed), "Held for you" (the items reserved while the payment page is open, 30 minutes at most),
+> "Payment page" (the payment provider's page), "Needs you".
+
+> **2026-11-23, Client, Sections 1.5 and 13.4:** honest money words. "Refund requested" is never shown as
+> "Refunded"; an order cancelled while a payment is still being checked says so ("Order ORD-10261 is
+> cancelled. If a payment still arrives, it is refunded in full."); an expired order says the deadline passed.
+> A deadline is shown with the time left beside it ("Pay by 2026-11-13 08:30, 23 hours left").
+
+> **2026-11-23, Client, Section 11.4:** an order submission whose answer was lost stays in the page: the form
+> is locked, "Retry the same order" (main) sends the same details with the same key, and "Start a different
+> order" asks first. Leaving the page through the menu opens "Leave this order?", and the browser asks before
+> a reload.
+
+> **2026-11-23, Client, Section 12.10:** a window whose confirm button holds the word "cancel" without starting
+> with it ("Request cancellation") also dismisses with "Close", so the two buttons never read alike. Used in
+> `src/client/components/ChoiceCard.tsx`.
+
+> **2026-11-23, Client, Section 12.1:** the "Back to …" link above a detail page's title is the part
+> `BackLink` (`src/shared/components/ui.tsx`): an arrow icon and the words in one link that keeps one line on
+> touch screens (where a text link becomes a 40 px block and would push the words under the arrow).
+
+> **2026-11-23, Client, Sections 11.8 and 12.4:** the live backend makes order references of 40 characters
+> (`ORD-` and a UUID, `ClientOrderService.java`). In a page title, a result card or a "Needs you" line a
+> reference may wrap at any character (`overflow-wrap: anywhere`) so it never pushes the page sideways on a
+> phone; in tables and links it keeps one line, as Section 12.4 says.
+
+> **2026-11-23, Client, Sections 9.1 and 12.7:** a table that stands in a narrow column beside a summary (the
+> products of Place an order, beside the order summary from 1024 px) uses row cards until 1280 px
+> (`cardsUntil="xl"`) with two values to a line (`cardColumns={2}` of `DataTable.tsx`), and a number on a card
+> never breaks inside ("HKD 1,234.50" stays on one line). Why: at 1024 px the column is about 360 px wide; four
+> values to a line broke prices in two.
+
+> **2026-11-23, Client, Section 11.3 (after Step C):** on the Client's Order page the client's own step comes
+> first: the band "Pay for this order" (apricot tint, `line` edge, one main button) or the choice card stands
+> above the journey, so the action is in the first screen of a phone (Section 9.3). "Cancel order" is not in the
+> page header but in a card "Cancel this order" at the end of the page, with one line on when cancelling is
+> allowed. A link "Choose next step" adds `?step=choose`, which scrolls to the choice card and moves focus to its
+> title. Until a payment is accepted, the second journey step reads "Payment", never "Paid".
+
+> **2026-11-23, Client, Sections 11.2 and 12.7:** a list that the backend pages by cursor and without a total
+> (the Client's notifications) ends with a secondary button "Show more notifications" instead of the numbered
+> pager; after every change the same number of pages is read again.
+
+**Proposed change**
+
+> **2026-11-23, Client, Section 4.2 (proposal, not applied):** give the delivery attempt outcome
+> `IN_PROGRESS` the Road family ("On the way"), as an exception to "IN_PROGRESS is always Warehouse": the
+> word means "work is going on" for a picking task but "on the road" for a delivery attempt. Until the
+> master copy decides, the Client pages show it as plain text.
+
+**Changes of 2026-12-03 (test payments, the new statuses, delivery details)**
+
+The owner asked for these changes after testing the four workspaces together (`GrandProject/WholeSystemUI/changes/
+CHANGE_PLAN.md`). The pages are built in `GrandProject/ChangesPreview/WholeSystemUI/`. Step A used the `ui-ux-pro-max`
+skill only for what this file did not cover: a payment that was left open, a payment that is only a test, an order whose
+steps happen again, and the long order references of the live system. Its guidance is folded into the entries below: an
+error names the next step and is read out; typed values stay after a refusal; the keyboard returns to the control that
+opened a window; a long code may break anywhere instead of pushing the page sideways. It had no entry for an open payment,
+for the mark of a test or for steps that happen again, so those follow Sections 1.5, 12.10 and 12.11. Nothing here changes
+a token or an existing rule. These entries replace the earlier ones of this section about the choice card, the client's
+requests after a failed delivery, "Choose next step" and the test payment page.
+
+> **2026-12-04, Client, Sections 4.4, 10.1 and 13.7:** "Needs you" means an order to pay, and the counter of "My orders" counts only
+> these. After a failed delivery nothing waits for the client, because the package goes out again by itself. The row leads to the one
+> thing that the client can do, "Check delivery details", and carries no flag. A counter that nobody can clear would only nag.
+
+> **2026-12-04, Client, Section 4.2:** the badge keeps the words of the staff pages, and the client's words stand beside it. In lists:
+> "Your package goes back to the warehouse, then out again" (Delivery failed, Awaiting Warehouse), "Your package will be delivered
+> again" (Ready for redelivery), "Your order will be cancelled and refunded in full" (Picking failed, Return damaged). On the order's
+> page the Now line says the same in full sentences ("The warehouse could not prepare your order."). An attempt that an Admin ended
+> reads `UNKNOWN` in the Client API and shows as "Stopped". No worker's name and no note of the Warehouse reaches these pages. File:
+> `src/client/lib/orderView.ts`.
+
+> **2026-12-04, Client, Section 12.11 (journey):** the journey follows the status, because an Admin can set an order back: steps after
+> the current one are not reached yet, also when they happened before. A package that goes out again shows "Goes out again" and, at its
+> next stop, "Attempt 2". The time at a problem step is the time of what its note says. Below 768 px, where the steps are a column, the
+> Now line stands above them (`nowFirst` of `src/shared/components/Journey.tsx`): it answers the question before the list. The Now line
+> of an unpaid order has no link, because the band "Pay for this order" stands right above it.
+
+> **2026-12-04, Client, new part "Delivery details card" (in place of the choice card):** the recipient, the phone and the address of one
+> order. While its package is on the way back, until it is picked up again, the card stands at the top of the Order page. It says why the
+> delivery failed and that the next one uses these details, and it holds the secondary button "Change delivery details". Otherwise it
+> stands beside the items. If the package was picked up meanwhile, the window closes and a message says so. File:
+> `src/client/components/DeliveryDetailsCard.tsx`.
+
+> **2026-12-04, Client, "Checkout box" (revised):** it finds a payment again that was left open, after a reload or another visit: "Your
+> payment is still open.", "Your items are held for you until 09:44", the minutes left, and "Continue the payment". One button starts,
+> continues and restarts a payment, and the keyboard returns to it. The band on the order's page uses the same words. Money that comes
+> back is said at the top of Pay for order: "Your earlier payment of HKD 64.50 is being refunded in full." File:
+> `src/client/components/CheckoutBox.tsx`.
+
+> **2026-12-04, Client, "Test payment window" (was "Test payment page"):** it opens whenever the payment provider is the test provider, on
+> the sample data and on a live system. Under its title stands "Test payment. No real money moves.", then the amount (26/32 bold) and until
+> when the items are held. Three buttons: "Pay with a test card" (main), "Use a declined test card" and "Leave without paying". A declined
+> card keeps the window open with the server's words. A closed payment page closes it, and the checkout box offers to start again. The
+> flag "Test mode" is not used here, because a live system can have test payments without test mode. File:
+> `src/client/components/TestPaymentWindow.tsx`.
+
+> **2026-12-04, Client, Sections 1.5 and 13.4 (money words):** "What you paid is refunded in full." stands in place of an amount where the
+> Client API cannot say what will be refunded, because an Admin may have recorded the payment without money. Payments and delivery attempts
+> are listed newest first. The payment that counts is the newest accepted one that was not refunded.
+
+> **2026-12-04, Client, Section 11.5 (Overview):** "On the way" is now "In progress", because some packages are on their way back. An order
+> that does not move forward comes first and says what happens to it, without a progress bar. "All clear" appears only when nothing needs
+> the client and no order is interrupted.
+
+> **2026-12-04, Client, Section 13.7:** titles of the new notices: "Redelivery", "Order cancelled", "Refund requested" (never "refunded"
+> before the provider confirms it). New tracking steps: "Could not be prepared", "Going back to the warehouse".
+
+> **2026-12-04, Client, Sections 11.8 and 12.4 (long references):** an order reference of the live system has 40 characters. It may break
+> anywhere, also inside a text link, which otherwise keeps one line (`keepCodes` of `src/shared/lib/keepCodes.tsx`, also in the notice
+> list), and a browser's translation leaves codes alone. A button never holds a reference: "Open order".
+
+> **2026-12-04, Client, Sections 13.2 and 15:** verbs added: Continue the payment, Check delivery details, Pay with a test card, Use a declined
+> test card, Leave without paying. Gone: Choose next step, Request redelivery, Request cancellation, Withdraw request. The name that a screen
+> reader says starts with the visible words of the button ("Mark as read: “Delivery failed” of order ORD-10245").
 
 ### 19.3 Warehouse Worker
 
-(None yet.)
+Built in `GrandProject/WholeSystemUI/` (pages in `src/warehouse/pages/`, Warehouse-only parts in
+`src/warehouse/components/`, parts that the Delivery pages can reuse in `src/shared/components/`). Step A used
+the `ui-ux-pro-max` skill only for what this file did not cover: scanning with a handheld or hardware scanner
+(a keyboard that types the code and presses Enter), picking progress per line and per task, pickup lists and
+their QR labels, the restock and count windows, and the check of a returned package. Its product row
+"Inventory & Stock Management" asks for a flat, functional neutral look with status colours and a scanner
+accent: the first two are already this file; the accent is not used, because no role gets its own colour
+(Section 3.3). Its guidance is folded into the entries below: a scan is a form that Enter sends, with an
+input-method guard; the field stays enabled and focused while a scan is checked; one atomic live message per
+scan; loading, then the result; one request ID per change so a double press or a lost answer records one
+change; several rows chosen at once for a pickup list; every refusal names the next step; tabular numbers;
+44 px targets with 8 px gaps on touch screens. Nothing here changes a token or an existing rule.
+
+**Frame and pages**
+
+> **2026-11-23, Warehouse Worker, Sections 10.1 and 11:** the Warehouse frame has the wordmark
+> "LMS Warehouse" and the menu "Warehouse pages": the start page "Overview" (no group label); the group
+> "Work to do" with "My orders" (counter: the worker's picking tasks in progress, "My orders, 2 in
+> progress"), "Available orders" (counter: orders ready for picking that nobody started), "Pickup lists"
+> (counter: packed packages that are on no list, plus collection problems), "Returns" (counter: returned
+> packages that wait for the warehouse check) and "Notifications" (counter: unread notifications); the group
+> "Manage" with "Stock"; the group "Look up" with "All orders history" and "Scan log"; "Testing" with
+> "Test tools" (test mode only). The Today block at the foot of the menu counts the worker's own work:
+> "2 packed today, 3 still open" (orders this worker packed today, and this worker's tasks still in progress),
+> with its bar. Pages: Overview (start page), My orders (work page), Available orders (work page), Picking task
+> (detail page with the scan box), Pickup lists (work page), Pickup list (detail page), Returns (work page),
+> Receive return (form page), Notifications (list page), Stock (list page with two form windows), All orders
+> history (list page), Order (detail page), Scan log (list page), Test tools. Addresses: `#/warehouse/overview`,
+> `#/warehouse/tasks` (My orders) and `#/warehouse/tasks/ORD-…` (Picking task, so "My orders" stays the current
+> entry), `#/warehouse/available`, `#/warehouse/pickup-lists` and `/…/{id}`, `#/warehouse/returns` and `/…/{id}`,
+> `#/warehouse/notifications`, `#/warehouse/stock`, `#/warehouse/history` and `/…/ORD-…`, `#/warehouse/scan-log`,
+> `#/warehouse/test-tools`. File: `src/warehouse/WarehouseFrame.tsx` on `src/shared/components/Frame.tsx`.
+
+> **2026-11-23, Warehouse Worker, Section 9.3 (revised after Step C):** tablet or handheld scanner first (768 to
+> 1024 px). The picking task's Scan card holds the progress count, "Next item", the scan box and the page's main
+> button "Confirm packing" with its reason, so the next action stands under the answer that asks for it (all in the
+> first screen at 1024 x 768); the items follow directly, unfinished lines first; "Last scans" comes after them;
+> the packing card (report shortage, QR labels, package label, pickup list) stands beside them from 1280 px
+> (sticky) and last below 1280 px. A case that blocks packing is an information message above the Scan card. Work tables are cards below 1280 px (four values to a line from 768 px) with the row's buttons on one
+> line. Every control is 44 px high on touch screens with 8 px between targets. Below 768 px (a phone) the scan
+> box does not take focus when the page opens, because the on-screen keyboard would cover the items.
+
+**Status words, flags and labels (Section 4)**
+
+> **2026-11-23, Warehouse Worker, Section 4.2:** new stored words of the Warehouse and pickup-list rows.
+> Pickup list `OPEN` "Open" (Waiting: it waits for a Delivery Worker to claim it), `CLAIMED` "Claimed" (Road:
+> one Delivery Worker owns it), `CLOSED` "Closed" (Closed). Package on a pickup list (`collection_outcome`)
+> `PENDING` "Pending" (Waiting), `COLLECTED` "Collected" (Road), `CANNOT_COLLECT` "Cannot collect" (Problem),
+> `RELEASED` "Released" (Closed). Returned package (`delivery_return_receipt.status`) `AWAITING_WAREHOUSE`
+> "On the way back" (Road: the Delivery Worker still holds it; plain words instead of the stored ones, which
+> read oddly on the Warehouse's own pages) and `RECEIVED` "Received" (Done). Used in `src/shared/lib/status.ts`.
+
+> **2026-11-23, Warehouse Worker, Section 4.2:** a picking task that nobody started (`PENDING`) shows the plain
+> text "Not started" without a badge, because `PENDING` is always Waiting and this task waits for the reader,
+> not for somebody else (Section 4.3: normal work in the flow is never Turn either). The order badge beside the
+> task's title carries the state ("Ready for picking", "Picking", "Ready for pickup").
+
+> **2026-11-23, Warehouse Worker, Section 4.3:** on the Warehouse pages a shortage case is `OPEN` "Open" in the
+> Waiting family (it waits for the Admin's decision) and the flag "Open shortage case" is Waiting too; the
+> Admin pages keep Turn. Receiving a return is normal work of the reader, so it is not Turn: the row's button
+> "Receive return" and the menu counter show it.
+
+> **2026-11-23, Warehouse Worker, Section 4.4:** flag **Reassigned** (Closed): a picking task that an Admin moved
+> to this worker; the task page also says from whom and asks the worker to check the items against the saved
+> progress (PROJECT_DETAILS 8.1). Flag **Discrepancy** (Problem): a received return whose contents did not match
+> (fewer units, or damaged units). Flag **Redelivery** (Closed): a package ready for a new pickup list after an
+> approved redelivery (Pickup lists). Plain text, not badges: the condition of a returned unit ("Intact",
+> "Damaged") and the reason a package could not be collected ("Vehicle full", "Packaging damaged", "Goods
+> damaged or missing", "Other").
+
+**Parts**
+
+> **2026-11-23, Warehouse Worker, Section 12.14:** the scan box is built:
+> `src/shared/components/ScanBox.tsx`, for the Warehouse and the Delivery pages. A form with one field labelled
+> with what is scanned ("Product code", "Package code"), 48 px high, the code in the mono font, `autocomplete=
+> "off"`, `spellCheck={false}`, `autoCapitalize="characters"`, `enterKeyHint="go"`, at most 160 characters (the
+> scan column of the database), and the secondary button "Check code" beside it from 640 px (below it, full
+> width, on phones). Enter checks the code, except while an input method is still composing. The field is never
+> switched off while a code is checked: it keeps focus, empties after each scan, and a code sent while the
+> previous one is still being checked waits in a queue ("1 more code waits") and is checked next, so a hardware
+> scanner can send codes as fast as it likes. Focus moves into the field when the page opens only on a page
+> whose one job is scanning, and not on phones (Section 9.3 entry above). The answer stands under the field in a
+> message place, one message per scan: accepted as a success that names the thing and the progress
+> ("SKU-1002 Gel pens 0.5 mm, black: 2 of 3 picked."), refused as an error that names why and the next step
+> ("SKU-1009 is not in this order. Put it back and scan the next item."). Under it "Last scans" (up to five,
+> newest first): the time, the code and the result badge (Accepted, Rejected, Reversed); a page may place it apart
+> as its own card (`LastScans`, the picking task shows it under the items), and shows it only once there are scans. A scanned text that is
+> not a product, package or list code is shown as "[unknown code]", in the message and in the list, never as
+> the raw text. While the box cannot be used (another worker's task, packing confirmed, an answer that must be
+> retried first) the field and button are blocked (sand fill, muted words) and a line under them says why. The
+> "Checking… 1 more code waits" words stand beside the label, so a check never moves the help line or the answer.
+> A packed task shows no scan box: its contents are locked.
+
+> **2026-11-23, Warehouse Worker, new part "Answer not known":** when the answer to a scan or a picking change
+> did not arrive (time-out, network), the scan box's message place shows an error "The answer did not arrive, so
+> it is not known whether SKU-1001 was recorded." with a secondary button "Retry the same scan" (or "Retry
+> the reversal", "Retry packing", "Retry the pickup list"); the retry sends the same request ID, so the backend
+> answers with the saved result instead of recording the change twice. Until then every other picking control is
+> blocked with the reason "Retry the last change first." File: `src/warehouse/lib/usePendingChange.ts`, used on
+> the Picking task page.
+
+> **2026-11-23, Warehouse Worker, new part "Progress count":** a big tabular count with its words and a bar:
+> "3 of 5" (`text-big-number`, 28/32 on cards), "units picked" beside it, the progress bar (apricot) under it, and
+> a sub-line "2 units still to pick" or "All units picked" (15/600 in ink, done colour with a tick when finished). It is the progress bar of
+> Section 12.11 with its count made the most visible thing, for a person who looks up from a shelf. Counted from
+> the task's real lines. Used on Picking task, My orders, the Overview and Pickup list (collected of listed).
+> File: `src/shared/components/ProgressCount.tsx`.
+
+> **2026-11-23, Warehouse Worker, Section 12.7 (pick lines, revised after Step C):** the items of a picking task are
+> a work table directly under the scan box, unfinished lines first: Product (the SKU bold, the name under it, the
+> flag "Open shortage case" while a case holds its units), Ordered (hidden on cards), Picked ("1 of 2", tabular),
+> Still to pick ("1 to pick", or "All picked" with a tick in the done colour), Actions ("Reverse pick", named with
+> its SKU). The line that the last accepted scan changed fades from pale green to white (the decided-row motion of
+> Section 8); the page does not scroll to it, because the scan field must stay in view.
+
+> **2026-11-23, Warehouse Worker, Section 12.13 (QR label and QR window):** the QR label of the Admin build is
+> copied to `src/shared/components/QRLabel.tsx` and extended: it encodes exactly the stored code (an order
+> reference, a package code or a pickup list code) and shows it with one line under it ("Order ORD-10240",
+> "Package of order ORD-10240", "Pickup list 7, 2 packages"). The QR window (`QRWindow` in the same file) opens
+> from a secondary button "Show order QR", "Show package QR" or "Show list QR", shows the label large (176 px),
+> the raw code in the mono font, and "Print label" (prints only the label, `lms-print-label` of Appendix B) and
+> "Close". The QR library loads only when a label opens.
+
+> **2026-11-23, Warehouse Worker, Section 12.11 (queue panel and Today):** the queue panel, the "Also check"
+> lines, the Today band of the start page and the Today block of the menu are copied from the Admin build's
+> Dashboard and frame into `src/shared/components/QueuePanel.tsx` (`QueuePanel`, `QueueRow`, `AlsoCheck`,
+> `TodayBand`, `MenuToday`), so the Delivery pages use the same parts.
+
+> **2026-11-23, Warehouse Worker, Section 12.7 (choosing rows):** a work table whose rows are put together into
+> one new thing (packages into a pickup list) has a tick box as its first column, named with its row ("Choose
+> package PKG-10259"), and "Choose all" in the card header; the main button in the card header names the count
+> ("Create list of 2 packages"; "Create list" while nothing is chosen, blocked with "Choose at least one package.").
+> On cards the tick box stands at the top left of each card, beside the package code.
+
+> **2026-11-23, Warehouse Worker, Section 11.4 (check form, revised after Step C):** the Receive return form page:
+> a scan box "Package code" first, then a card "Contents" with one line per item (the expected units and two
+> quantity fields, "Received", which starts empty so the worker types what is really there, and "Damaged"), a card
+> "Outer packaging" (Condition: Intact, or Damaged: repack before the next pickup) and a note, and a summary card
+> "What happens" beside the form from 1280 px (under it below). The one main button "Confirm receipt" stays blocked
+> with "Scan or type the package code first." and then "Count the units of SKU-… first." until every line is
+> counted; the summary stays neutral ("Count every line to see what happens.") until then. A note of at least 5
+> characters is needed when anything does not match, and a discrepancy opens the confirm window "Confirm receipt
+> of PKG-… with a discrepancy?" listing what changes. File: `src/warehouse/pages/ReceiveReturnPage.tsx`.
+
+**Words and rules**
+
+> **2026-11-23, Warehouse Worker, Sections 11.2 and 12.8 (Stock):** the Stock list puts Available second and bold;
+> below 1280 px its rows are cards with the available count as the big number at the top right ("10 available");
+> each row has one "Actions for SKU-…" menu with "Record restock" and "Record count", each opening its form window
+> (a count under the reserved units shows the shortfall it makes). File: `src/warehouse/pages/StockPage.tsx`.
+
+> **2026-11-23, Warehouse Worker, Section 12.10 (Reverse pick window):** the window asks for the action, "Units to
+> put back" (from 1 to the units picked), says in its help what the picked count becomes, and needs a reason; the
+> confirm button names the count ("Reverse 2 picks"). File: `src/warehouse/components/ReversePickDialog.tsx`.
+
+> **2026-11-23, Warehouse Worker, Section 13.2:** verbs added for this role: Start picking, Continue picking,
+> Reverse pick, Confirm packing, Report shortage, Resolve after restock, Create list, Release (a package for a
+> new list), Receive return, Confirm receipt, Record restock, Record count, Show (a QR label). "Check code" is
+> the scan box's button on every page.
+
+> **2026-11-23, Warehouse Worker, Section 13.7:** glossary words of the Warehouse pages: "Available order" (ready
+> for picking, nobody started it; the first accepted scan makes it the scanning worker's own), "Pick" (one unit
+> scanned and accepted), "Reverse pick" (lowering a line's picked count before packing; each removed unit
+> reverses one accepted scan, which stays in the history), "Confirm packing" (every line matches; the contents
+> are locked and the package is made), "Package label" and "List QR" (the codes a Delivery Worker scans),
+> "Collection problem" (a package a Delivery Worker recorded as Cannot collect), "Return receipt" (the
+> warehouse's check of a returned package: units and condition), "Restock" (units received from a supplier) and
+> "Count" (the units counted on the shelves, which replaces the physical stock).
+
+> **2026-11-23, Warehouse Worker, Sections 13.4 and 1.5 (scan messages):** every scan answer names the code and
+> the thing, then the progress or the next step: "Picked 1 unit of SKU-1001 Linen notebook A5. 2 of 2 picked.
+> All units picked: confirm packing next.", "SKU-1001: all 2 ordered units are already picked. Put this one
+> back.", "[unknown code] is not a product code. Check the label and scan again." Packing is never reported by a
+> scan: the last scan says "confirm packing next", and only "Confirm packing" packs (PROJECT_DETAILS Section 8,
+> point 6). A typed code that starts with `sku-` or `test-` is sent in capitals (the backend compares the stored
+> SKU exactly); other codes are sent as typed.
+
+> **2026-11-23, Warehouse Worker, Section 11.8 (after Step E):** a code inside a running sentence (a scan answer,
+> a blocked reason, "Next item") keeps its hyphen on one line: the Warehouse pages wrap order references, SKUs,
+> package codes and test codes in a no-wrap span (`src/warehouse/lib/keepCodes.tsx`), so a phone breaks the line
+> before or after the code, never inside it ("SKU-" / "1001").
+
+> **2026-11-23, Warehouse Worker, Section 14:** the Warehouse pages show no client name, address or phone number
+> (the backend's Warehouse rows hold none). Scanned texts that are not codes are "[unknown code]"; runs of 8 or
+> more digits in notes and scan reasons are "[hidden number]" (`src/shared/lib/privacy.ts`, copied from the
+> Admin build).
+
+> **2026-11-23, Warehouse Worker, Section 12.3 (not connected yet):** an agreed Warehouse function that the live
+> backend does not have yet (reporting a shortage, restocks and counts, return receipt, collection problems,
+> pickup lists of several packages) works in the stand-in; on the live backend its button stays, blocked, with
+> the reason "This is not connected to the live system yet." (`migration/WAREHOUSE_MIGRATION_FOR_CODEX.md`
+> Part 4, the GAP lines).
+
+**Changes of 2026-12-03 (package IDs, cancel picking, return check, live stock)**
+
+The owner asked for these changes after testing the four workspaces together (`GrandProject/WholeSystemUI/changes/
+CHANGE_PLAN.md`). The pages are built in `GrandProject/ChangesPreview/WholeSystemUI/`. Step A used the `ui-ux-pro-max`
+skill only for what this file did not cover: recording broken items, a stock history, counting the good and broken
+units of a returned package, and a window that stops an order and asks for a reason and units. Its guidance is folded
+into the entries below: a confirm window only for what cannot be undone, and it names the thing; typed values stay after
+a refusal; one message per change that names the thing, never a bare number; a result that changes while somebody types
+keeps its place. It had no entry for "somebody else changed this meanwhile", so that rule follows Section 13.4. Nothing
+here changes a token or an existing rule. These entries replace the earlier ones of this section about pickup lists,
+shortage reports, collection problems, Receive return and "not connected yet".
+
+> **2026-12-03, Warehouse Worker, Sections 10.1 and 11:** the menu group "Work to do" holds "My orders", "Available
+> orders", "Ready for pickup" (counter: packages that wait for collection), "Returns" (counter: returns that wait for
+> the check), "Stock" (counter: products with a shortfall) and "Notifications". Stock moved here from "Manage", because
+> counters stand only in "Work to do" and a shortfall is work that waits; "Manage" is gone. Pages that are new or
+> replaced: Ready for pickup (list page, in place of Pickup lists and Pickup list), Check return (form page, in place of
+> Receive return), Product stock (detail page). The picking task page also shows a packed order (packing and pickup) and
+> an order whose picking was cancelled. The same view opens from three lists, and each list stays the current menu entry:
+> `#/warehouse/tasks/ORD-…`, `#/warehouse/ready-for-pickup/ORD-…` and `#/warehouse/history/ORD-…/packing`.
+
+> **2026-12-03, all staff roles, Section 4.2:** three order statuses. `PICKING_FAILED` "Picking failed" (Problem);
+> `AWAITING_WAREHOUSE` "Awaiting Warehouse" (Road: the Delivery Worker still has the package and brings it back);
+> `RETURN_DAMAGED` "Return damaged" (Problem). The order of the 13 statuses in filters is the route order of
+> `src/shared/lib/status.ts`. A returned package that was handed back and not checked keeps the words "On the way back"
+> on the Delivery pages until their own change. A return that an Admin ended without a check is `CLOSED` "Closed".
+
+> **2026-12-03, Warehouse Worker, Section 4.2:** words shown as plain text, never badges. Stock history: "Restock",
+> "Count", "Broken items", "Put back" (units of a return), "Collected". Why units are broken: "Broken", "Damaged in
+> storage", "Expired", "Missing", "Other". Why picking was cancelled: "Items damaged", "Items missing", "Other".
+
+> **2026-12-03, Warehouse Worker, Section 4.4:** flag **Waiting for a Delivery Worker** (Waiting): no Delivery Worker is
+> active, so nobody collects this package yet. Flag **Order cancelled** (Closed): the package of a cancelled order comes
+> back; its good units are free for other orders after the check. Flag **Redelivery**
+> (Closed): on Ready for pickup, a package that was collected before.
+
+> **2026-12-03, all staff roles, Sections 13.5 and 13.7 (package ID):** a package is named by its package ID on every
+> page: "Package 236" in a sentence, the number alone under the column title "Package ID". It is tabular and bold, and it
+> is the largest text of the label, because people read it from a shelf. The package code (the text of the QR) stands
+> under it, smaller. A scan field for a package takes both: the QR or the typed package ID.
+
+> **2026-12-03, Warehouse Worker, new part "Package label" (revised after Step C):** what stands on the box: the QR of the package
+> code, "Package ID" with the number in `text-big-number`, the order and the package code. "Print label" under it prints the label
+> alone. It is the first thing on a packed order, in the card "Package". Beside it the largest sentence says who takes the package
+> ("dl_driver_01 collects the package.", "Waiting since 2026-11-12 08:30, 44 minutes."), or the flag "Waiting for a Delivery
+> Worker", and under it stands what happened since packing, newest first. Below 1280 px "Next order" follows this card directly.
+> Files: `src/shared/components/PackageLabel.tsx`, so the Delivery pages can show the same label, and
+> `src/warehouse/components/PackedOrder.tsx`.
+
+> **2026-12-03, Warehouse Worker, new part "Stock sum":** the three stock numbers of a product as the sum they are:
+> "12 physical, minus 4 reserved, is 8 available", each number in `text-big-number` over its word, the signs between
+> them muted. With a shortfall the sum turns round so that it stays true: "4 reserved, minus 2 physical, is 2 short". The
+> result stands last and is the only bold word. In the stock windows a line says what the sum becomes while somebody types
+> ("After this: 22 physical, minus 1 reserved, is 21 available."). It is text, not a chart. File: `src/warehouse/components/StockSum.tsx`.
+
+> **2026-12-03, Warehouse Worker, Section 12.7 (stock history):** a list table, newest first, at most 20 rows: when and
+> who, what happened with its units ("Broken items, 2 units"), the stock before and after ("12 to 10", the second number
+> bold), and the reason, note or order. Broken units of a returned package change no stock: the row says "No change".
+> Collections from before 2026-12-03 have no numbers: "Not recorded". File: `src/warehouse/pages/ProductStockPage.tsx`.
+
+> **2026-12-03, Warehouse Worker, Section 11.4 (return check):** the worker scans the package or types its package ID,
+> then counts two things per item: "Good" and "Broken". Both fields start empty. The missing units are worked out
+> ("1 missing"), so the three numbers always add up and nobody has to calculate. The summary card "Result" keeps its place and
+> size while somebody counts, and says in one live message what the check does to the order. "Confirm check" is blocked
+> until every item is counted. With a broken or missing unit a confirm window lists what changes. File:
+> `src/warehouse/pages/CheckReturnPage.tsx`.
+
+> **2026-12-03, Warehouse Worker, Section 12.10 (cancel picking):** a wide danger window: the reason, then one line per
+> item with a quantity field for its broken or missing units, then the note. What changes stands under the fields. The
+> confirm button "Cancel picking" is red and the dismiss button says "Close". The button that opens it is a danger outline
+> button in a card of its own at the end of the side column, away from "Confirm packing". File:
+> `src/warehouse/components/CancelPicking.tsx`.
+
+> **2026-12-03, Warehouse Worker and Delivery Worker, new part "Changed by an Admin":** an Admin can change an order while
+> its page is open. The next action is then refused. The page shows the server's words in an information message at its
+> top, "An Admin changed order ORD-10261 to Cancelled.", with the way back to the list as its main link, and it loads the
+> order again, so nothing on the page can be pressed that no longer works. The keyboard goes to the message.
+> File: `src/shared/components/ChangedByAdmin.tsx`.
+
+> **2026-12-03, Warehouse Worker, Section 19.3 "Answer not known" (in a window or a form):** when the answer to a stock
+> change or a return check does not arrive, the fields are locked as typed, the message says what is not known, and the
+> confirm button says "Retry the same restock". It sends the same request ID, so nothing is recorded twice.
+> File: `src/warehouse/lib/useOneRequest.ts`.
+
+> **2026-12-03, Warehouse Worker, Section 13.2:** verbs added: Cancel picking, Check return, Confirm check, Record broken
+> items, View packing and pickup. Gone: Report shortage, Resolve after restock, Create list, Release, Receive return,
+> Confirm receipt.
+
+> **2026-12-03, all staff roles, Section 13.7:** glossary. "Package ID" (the number on the box; one order keeps it for
+> life). "Assigned" (the Delivery Worker who collects a package; chosen when it is packed). "Hand back" (the Delivery
+> Worker brings a package back and stays responsible until the check). "Return check" (the Warehouse counts the units of a
+> returned package). "Held" (units in the warehouse that are kept for one order). "Broken items" (units recorded as broken,
+> damaged, expired or missing). "Picking failed" and "Return damaged" (an Admin refunds and cancels the order next).
+> "Pickup list" is no longer used.
 
 ### 19.4 Delivery Worker
 
-(None yet.)
+Built in `GrandProject/WholeSystemUI/` (pages in `src/delivery/pages/`, Delivery-only parts in
+`src/delivery/components/`, parts that other roles can reuse in `src/shared/components/`). Step A used the
+`ui-ux-pro-max` skill only for what this file did not cover: claiming a pickup list by its QR, scanning packages
+with a phone camera, signature and photo proof, the reasons of a failed attempt, and returning packages. Its
+product row "Logistics/Delivery" asks for a flat Swiss look with blue, an orange for tracking and a green for
+delivered: the flat look, the apricot progress, the Road family and the Done family are already this file; the
+blue accent is not used, because no role gets its own colour (Section 3.3). Its guidance is folded into the entries
+below: a single-pointer way for every drawn gesture (WCAG 2.5.7: a photo is always offered beside a signature, and
+every capture can also take a chosen file); a confirm window that names the order before every change the worker
+cannot undo; refusals in live regions; loading, then the result, after every submit; a clear next step and a retry
+after a lost answer; "(required for Other)" on a note that is needed only for one reason; bottom bars clear of the
+phone's safe area. The skill's data has no entry for camera scanning or photo capture, so these rules come from its
+general defaults: the camera starts only from a button, never when a page opens; a refused or missing camera leads
+back to typing the code; the camera is released when its window closes; the back camera is asked for first.
+Nothing here changes a token or an existing rule.
+
+**Frame and pages**
+
+> **2026-11-23, Delivery Worker, Sections 10.1 and 11:** the Delivery frame has the wordmark "LMS Delivery" and the
+> menu "Delivery pages": the start page "Overview" (no group label); the group "Work to do" with "Pickup" (counter:
+> lists assigned to the worker that wait for the claim, plus packages that wait for collection on the worker's
+> claimed lists, "Pickup, 1 waiting"), "My deliveries" (counter: packages with the worker that wait for "Start
+> delivery" or "Record outcome") and "Returns" (counter: failed deliveries to report and reported returns the worker
+> still carries, "Returns, 1 to bring back"); the group "Look up" with "Attempt history", "Notifications" and
+> "Decisions and integrations"; "Testing" with "Test tools" (test mode only). Notifications has no counter (it is not
+> in "Work to do"); its unread count stands in its page header and on the Overview. The Today block counts the
+> worker's own work: "1 delivered today, 3 still to go" (attempts this worker ended as Delivered today, and the
+> packages with the worker still on the road), with its bar. Pages: Overview (start page), Pickup (work page),
+> Pickup list (detail page with the scan box), My deliveries (work page), Delivery (detail page), Record outcome
+> (form page), Returns (work page), Attempt history (list page), Notifications (list page), Decisions and
+> integrations (reference page), Test tools. Addresses: `#/delivery/overview`, `#/delivery/pickup` and `/…/{list
+> number}`, `#/delivery/deliveries`, `/…/ORD-…` and `/…/ORD-…/outcome` (so "My deliveries" stays the current entry),
+> `#/delivery/returns`, `#/delivery/history`, `#/delivery/notifications`, `#/delivery/integrations`,
+> `#/delivery/test-tools`. File: `src/delivery/DeliveryFrame.tsx` on `src/shared/components/Frame.tsx`.
+
+> **2026-11-23, Delivery Worker, Section 9.3 (revised after Step C, 2026-12-01):** a phone on the move first. Every
+> list is cards below 1280 px (the work-table rule of Section 9.1), each card ending with its buttons in one row; from
+> 1280 px the same rows are work tables. A list card on a phone shows the stop and its next step only: the items as a
+> count ("PKG-10235, 4 items"), "Call" only while the delivery is on the way, one sentence of "Now"; search and saved
+> filters wait behind a quiet "Search" button below 768 px. The one main action of a page is in the first screen of a
+> 390 x 844 phone: the Overview's next step, "Scan with camera" on a pickup list, the next-step band of a delivery, and
+> on Record outcome the outcome bar at the bottom (below). On a touch screen (`pointer: coarse`) the camera leads every
+> scan box: "Scan with camera" is the first control, full width, and the typed field follows as "Or type the code
+> printed under the QR"; with a mouse the field leads (a hardware scanner types into it). Capture boxes are full width
+> below 768 px and stand side by side from 768 px. Nothing depends on hover; every control is 44 px high on touch
+> screens with 8 px between targets. A text field never takes focus when a page opens on a phone: "Claim pickup list
+> 6" on the Overview opens the camera there.
+
+**Status words, flags and labels (Section 4)**
+
+> **2026-11-23, Delivery Worker, Section 4.2:** new stored words of the Delivery workspace. The follow-up of a
+> received return (`followUpStatus`): `AWAITING_CLIENT_INSTRUCTION` "Waiting for client" (Waiting, the same words
+> as the failed-delivery state of Section 4.2), `AWAITING_ADMIN_APPROVAL` "Waiting for Admin" (Waiting: the Admin
+> decides, Section 4.3), `ON_HOLD` "On hold" (Problem: the package is blocked until the warehouse resolves it);
+> `READY_FOR_REDELIVERY` and `CANCELLED` keep their order words. Integration and decision status of the
+> "Decisions and integrations" page: `CONNECTED` "Connected" (Done, already in Section 4.2), `LOCAL_IMPLEMENTATION`
+> "Built" (Done), `PARTIAL_PLACE_HOLDER` "Partly built" (Waiting), `PLACE_HOLDER` "Not built yet" (Closed). Used in
+> `src/shared/lib/status.ts`.
+
+> **2026-11-23, Delivery Worker, Section 4.2:** words shown as plain text, never badges: an attempt still running
+> (`IN_PROGRESS`) reads "On the way", as on the Client pages (Section 19.2), because the order badge "Out for
+> delivery" beside it already carries the state; the proof type (`PHOTO` "Photo", `SIGNATURE` "Signature"); the
+> condition of a received return (`INTACT` "Intact", `DAMAGED` "Damaged"); the failure reasons (`CLIENT_NOT_HOME`
+> "Client not home", `WRONG_ADDRESS` "Wrong address", `CLIENT_REFUSED` "Client refused", `UNABLE_TO_CONTACT` "Unable
+> to contact client", `OTHER` "Other"); the collection problem reasons of Section 19.3. A pickup list `OPEN` that is
+> assigned to the reader keeps its badge "Open" (Waiting) with the sub-line "Assigned to you": claiming it is
+> normal work, shown by the counter and the card's words, never by Turn (Section 4.3).
+
+> **2026-11-23, Delivery Worker, Section 4.4:** flag **No scan for 30 min** (Waiting): a claimed list with no
+> collection or problem recorded for 30 minutes (the backend's `stale`; a Warehouse Worker or an Admin reviews it).
+> On the Delivery pages the flags **Review** (a delivery failed at least twice), **Reminder due** and **Final
+> review** (a returned package waits 3 or 7 days for the client) are Waiting, because the Admin decides
+> (Section 4.3). **Reassigned** (Closed, Section 19.3) marks a delivery an Admin moved to another worker while the
+> package is still with the reader; **Redelivery** (Closed, Section 19.3) marks a package on its pickup after an
+> approved redelivery.
+
+**Parts**
+
+> **2026-11-23, Delivery Worker, Section 12.15:** the capture box is built: `src/shared/components/CaptureBox.tsx`.
+> A sunken box at least 160 px high with a 1 px `field-line` edge and 10 px radius, its label above ("Recipient
+> signature", "Delivery photo"), a muted line inside ("No signature yet", "No photo yet") and its buttons under the
+> line: "Take photo" (a hidden file input with `accept="image/jpeg,image/png"` and `capture="environment"`, so a
+> phone opens its back camera) and the quiet "Choose a file" (the same input without `capture`), or "Add signature"
+> (the signature window below). While a picture is saved the box shows "Saving…" with the spinner. After capture the
+> picture fills the box whole (`object-contain`, never cropped) with its saved time, and "Take again" and "Remove"
+> under it. Files that are not JPEG or PNG, or larger than the backend's limit (5 MB), are refused inside the box
+> with the reason. The record button follows the rule "signature or photo": blocked with "Add a signature or a photo
+> first." until one is in a box. Used on Record outcome. After Step C (2026-12-01): the box is the one choice of
+> proof. "Remove from this delivery" empties it (the picture stays saved with the attempt); earlier captures of the
+> same attempt wait under a disclosure "Earlier captures (2)" with "Show" and "Use this photo" / "Use this signature",
+> shown only when there are any.
+
+> **2026-11-23, Delivery Worker, new part "Signature window":** a window "Add the recipient's signature" with a
+> drawing area (white, `field-line` edge, 10 px radius, 200 px high, `touch-action: none`, drawn in `ink` with the
+> pointer events of a finger, a pen or a mouse), the help line "Ask the recipient to sign with a finger.", "Clear"
+> (quiet) and "Save signature" (main, switched off with "Draw the signature to continue." until there is ink). The
+> drawing is saved as a PNG. Drawing needs a pointer, so the window says "Can’t sign here? Take a photo of the signed
+> delivery note instead." (WCAG 2.5.7). After Step C the drawing area is as tall as 42 % of the screen, between 200 and
+> 320 px. File: `src/shared/components/CaptureBox.tsx` (`SignatureWindow`).
+
+> **2026-11-23, Delivery Worker, new part "Camera scan window":** a secondary button "Scan with camera" under a scan
+> box opens a window "Scan the QR code" with the back camera's picture (`playsinline`, muted, 4:3, `object-cover`, a
+> square guide drawn with a 2 px apricot edge), the line "Point the camera at the QR code. The code is checked as
+> soon as it is read.", and "Type the code instead" (closes the window and puts focus in the scan field). The camera
+> starts only when the window opens and stops when it closes. A code read by the camera is sent to the same check as
+> a typed one, so the answer appears under the scan box. When the browser has no camera or the person refuses it,
+> the window says so ("The camera cannot be used here. Allow the camera for this site in the browser’s settings, or
+> type the code instead.") and keeps the one button. The decoder is the browser's `BarcodeDetector` where it exists,
+> else ZXing (`@zxing/browser`, the library of the current Delivery pages), loaded only when the window opens. When
+> the window closes, the keyboard goes back to the scan field. After Step C (2026-12-01), collecting packages uses the
+> window's **continuous** mode: it stays open, checks one code at a time ("Checking the code…"), shows each answer and
+> the count ("2 of 4 collected, 2 still to collect") in a live region under the picture, ignores the same code for
+> 2.5 seconds, and closes with "Done scanning" (main) or "Type the code instead". A list's QR keeps the one-code mode.
+> File: `src/shared/components/CameraScanWindow.tsx`.
+
+> **2026-11-23, Delivery Worker, new part "Next step card":** the first card of the Overview: the worker's one next
+> step, chosen in the order of the round (an attempt on the way first, then a collected package to start, then a
+> list with packages to collect, then a claimed list with nothing left to scan, then a list to claim, then a failed
+> delivery to bring back). It names the order or list, its badge, where it stands ("On the way since 08:30, 1 hour",
+> 15 px), for a delivery the recipient's name and address, and the step as the page's one main button ("Record
+> outcome", "Start delivery", "Collect packages", "Close pickup list 1", "Claim pickup list 6", "Report return"). With
+> nothing to do it shows "All clear" and one sentence. File: `src/delivery/components/NextStepCard.tsx`.
+
+> **2026-12-01, Delivery Worker, new part "Outcome bar" (after Step C):** on Record outcome below 768 px the chosen
+> tab's main button ("Confirm delivered" or "Record failed attempt") and its blocked reason stand in a bar fixed to
+> the bottom of the screen: white surface, a `line` hairline above, `shadow-raised`, 16 px sides, 12 px above and
+> 12 px plus the safe area (`env(safe-area-inset-bottom)`) below; the page keeps 112 px free at its end. It is the
+> same button, moved, not a second main button. From 768 px the button stands at the end of the tab. Why: at 390 px the
+> button was 1,500 px down, under the recipient, two capture boxes and a note. Modelled on the Client's total bar
+> (Section 19.2). File: `src/delivery/pages/RecordOutcomePage.tsx`.
+
+> **2026-12-01, Delivery Worker, new part "Claim box" (after Step C):** the list-code scan box with its camera
+> button, the claim answers and the lost-answer retry, used on Pickup and on a list that waits for its claim, so the
+> driver claims a list where they stand (the claim still needs the list's QR). File:
+> `src/delivery/components/ClaimBox.tsx`.
+
+> **2026-12-01, Delivery Worker, Section 11.5 (delivered band, after Step C):** "Confirm delivered" leads to the
+> Overview with a success message at its top: "Order ORD-10247 is delivered. Your first delivery today, 3 still to
+> go. Your next step is below." The Next step card under it shows the next stop and the Today band the day's count.
+> The delivery's details are gone from the pages, so nothing on the landing page shows them.
+
+> **2026-11-23, Delivery Worker, new part "Delivering to":** on Record outcome and on the Delivery page, a card with
+> the recipient's name (bold), the full delivery address (as saved, line breaks kept), the contact phone as a
+> 44 px link "Call 5550 1234" (`tel:`), and the items of the package. It is the one place a phone number or address
+> appears, and only while the delivery is the reader's to handle (Section 14 entry below). File:
+> `src/delivery/components/DeliveringTo.tsx`.
+
+> **2026-11-23, Delivery Worker, Section 12.14 (scan box on a pickup list):** the Pickup page has a scan box "List
+> code" (claim a list by its QR) and each claimed list a scan box "Package code" (collect a package). The answer
+> names the list or the package and the progress: "Pickup list 6 is yours. Scan each package as it goes into your
+> vehicle.", "Collected PKG-10255 for order ORD-10255. 1 of 1 collected.", "PKG-10247 is not on pickup list 6. Put it
+> back and scan the next package." A list code is shown as "Pickup list 6" in answers and "Last scans", never as the
+> raw `PL-` code, except in the mono font of the Test tools. After Step C the answer gives the count only; once
+> nothing is left, the progress count says "Every package is collected", the field is blocked with "Close the list to
+> finish the pickup.", and "Close list" (its own row under a rule, full width on a phone) becomes the main button.
+
+> **2026-11-23, Delivery Worker, Section 19.3 ("Answer not known"):** the Delivery pages reuse the pattern: every
+> change (claim, collect, cannot collect, close list, start delivery, save proof, outcome, return) carries a request
+> ID; when its answer is lost the page shows "The answer did not arrive, so it is not known whether … was recorded."
+> with "Retry the same …", which sends the same request ID, and the other controls of that thing are blocked with
+> "Retry the last change first.". File: `src/delivery/lib/usePendingChange.ts`.
+
+**Words and rules**
+
+> **2026-11-23, Delivery Worker, Section 13.2:** verbs added for this role: Start delivery, Record outcome, Confirm
+> delivered, Record failed attempt, Report return, Report problem (a package that cannot be collected; its window's
+> button is "Report problem" too, and the package's badge becomes "Cannot collect"), Close list, Take photo, Choose a
+> file, Add signature, Save signature, Take again, Remove from this delivery, Use this photo, Scan with camera, Done
+> scanning, Type the code instead, Call (a phone number). A list is claimed by scanning its QR: there is no
+> "Claim" button, because the scan proves the worker is at the warehouse.
+
+> **2026-11-23, Delivery Worker, Section 13.7:** glossary words of the Delivery pages: "Assigned to you" (a pickup
+> list the system gave to this worker; only this worker can claim it), "Claim" (scanning a list's QR at the
+> warehouse; it changes no order and no stock), "Collect" (scanning a package into the worker's custody: the order
+> becomes Shipped and its units leave the stock), "With you" (every package in the worker's custody, a moved or
+> returned one too), "To finish" (packages to start or on the way: the count of the Overview and the Today block),
+> "Proof" (a
+> signature or a photo saved with one delivery attempt), "Delivering to" (the delivery details of the attempt),
+> "Follow-up" (what happens to a returned package after the warehouse received it), "Decisions and integrations"
+> (the Delivery team's Plan B choices and what is connected).
+
+> **2026-11-23, Delivery Worker, Section 14:** the delivery details (recipient name, phone, full address) appear only
+> for a package that is in the reader's custody, whose delivery the reader is responsible for, and that is not
+> delivered (the backend's workspace sends them only then). After "Confirm delivered", after a reassignment, and in
+> the attempt history, the pages show the order and package codes only, with the note "Delivery details are shown
+> only while a delivery is yours to handle." A proof picture is shown only while its attempt is on the way; later
+> rows show "Photo" or "Signature" with "Saved, not shown". The worker's own notes pass through `hidePrivateValue`
+> ("[hidden number]"). Nothing private goes into an address, a page title or a saved filter (only `ORD-` and `PKG-`
+> codes are saved on the device). After Step C: the search of My deliveries stays in the page and is written to the
+> address only when it is an order or package code, so a typed recipient name never reaches the address
+> (`isCodeSearch`, `src/delivery/lib/words.ts`; checked by `tests/flows_delivery.py`).
+
+> **2026-11-23, Delivery Worker, Sections 1.5 and 12.10 (changes the worker cannot undo):** "Start delivery",
+> "Confirm delivered", "Record failed attempt", "Report return" and "Close list" each open a confirm window whose
+> title names the order or list ("Confirm delivery of order ORD-10247?") and whose body lists what changes (the
+> order's new state, what the client is told, who keeps the package). None of them is red: they finish normal work
+> and lose nothing (Section 3.3). "Close list" is a secondary button while packages still wait on the list and
+> becomes the page's main button when every package is collected or recorded.
+
+**Changes of 2026-12-03 (collect by package ID, hand back)**
+
+The owner asked for these changes after testing the four workspaces together (`GrandProject/WholeSystemUI/changes/
+CHANGE_PLAN.md`). The pages are built in `GrandProject/ChangesPreview/WholeSystemUI/`. Step A used the `ui-ux-pro-max`
+skill only for what this file did not cover: collecting several packages in a row, an answer for somebody who looks at
+the box and not at the phone, and typing a number with one thumb. Its guidance is folded into the entries below: one
+whole message per scan that names the thing, never a bare number; a list that changes while somebody scans keeps its
+place; a short vibration only for an answer that matters; the keypad that fits the code. It had no entry for scanning with
+a camera or for data that somebody else changed meanwhile, so those follow Sections 12.14 and 19.3. Nothing here changes a
+token or an existing rule. These entries replace the earlier ones of this section about pickup lists.
+
+> **2026-12-04, Delivery Worker, Sections 10.1 and 11:** the menu group "Work to do" holds "Collect" (counter: packages that wait for
+> the worker at the warehouse), "My deliveries" (counter: packages to start, to record or to hand back) and "Returns" (counter:
+> packages that go back and are not checked yet). Collect (`#/delivery/collect`, work page with the scan box) takes the place of
+> Pickup and Pickup list, and their old addresses lead to it. File: `src/delivery/DeliveryFrame.tsx`.
+
+> **2026-12-04, Delivery Worker, Section 13.7 (package ID):** on these pages the number on the box names a package everywhere: page
+> titles, lists, windows, messages and links ("Package 236", in a table "236"). Its order stands under it in small text. Why: people
+> compare the number with the label on the box, and an order reference of the live system has 40 characters. A short reference keeps
+> its line, a long one may break. Files: `src/delivery/components/PackageLink.tsx` (the cell of a list), `OrderCode.tsx`.
+
+> **2026-12-04, Delivery Worker, new part "Collect list":** the packages of one trip to the warehouse, as the numbers on their labels
+> (28/32, bold): those that wait, and those that the worker collected and has not started. A scan ticks its row ("Collected"), and the
+> row keeps its place, so the eye does not lose its spot on the shelf. The progress count ("1 of 3 packages collected") heads the list
+> on a phone and the scan card from 768 px. A refusal says what to do with the box in the hand ("Leave it on the shelf."). After the
+> last package the scan field is gone, the keyboard goes on at the result, and "Open my deliveries" is the main button. File:
+> `src/delivery/pages/CollectPage.tsx`.
+
+> **2026-12-04, Delivery Worker, Section 12.14 (scan answers):** a scan with the camera also answers with a short vibration: one when
+> it is accepted, two when it is refused. The words stay the answer. On a phone the page scrolls until the answer to a typed code is in
+> sight, above the bar at the thumb. A scan field whose typed code is a number opens the number keypad (`inputMode="numeric"`); a
+> scanner and a desktop keyboard still send any code. File: `src/shared/components/ScanBox.tsx`.
+
+> **2026-12-04, Delivery Worker, "Camera scan window" (revised):** it always stays open for the next code. Under the picture stand the
+> answer to the last code and the numbers still to collect. "Type the code instead" puts the keyboard into the scan field; any other way
+> out leaves a phone's keyboard closed. File: `src/shared/components/CameraScanWindow.tsx`.
+
+> **2026-12-04, Delivery Worker, "Outcome bar" is now the bar at the thumb:** below 768 px it holds the main button of Collect and of
+> Record outcome. While an answer is not known, its message and its retry take the place of the button, because nothing else can be done
+> then. The page keeps room for the bar at its end. File: `src/delivery/components/ActionBar.tsx`.
+
+> **2026-12-04, Delivery Worker, Section 19.3 "Answer not known":** the message and its retry stand on every page of the worker, because
+> every other change waits for it, and the page scrolls to it when it appears. File: `src/delivery/components/LostAnswer.tsx`.
+
+> **2026-12-04, Delivery Worker, "Next step card" (revised):** it leads with the number on the box ("Package 222") or with the numbers to
+> collect. The order of the round: a delivery on the way; the rest of the packages, while the worker is still at the shelf; a delivery to
+> start; a package to hand back; packages to collect; packages to bring to the warehouse; All clear.
+
+> **2026-12-04, Delivery Worker, Section 11.1 (Returns):** one list "Back to the warehouse" holds every package that goes back: the ones to
+> hand back first, then the ones the Warehouse has not checked yet. Each row says why, also "Bring it back: the order was cancelled." A
+> collected package can be handed back before its delivery; that waits under a disclosure, because it is rare. "Finished returns" shows
+> what the check led to. File: `src/delivery/pages/ReturnsPage.tsx`.
+
+> **2026-12-04, Delivery Worker, Section 11.3 (the package page):** the next step stands first, as a band with the one main button. On a
+> phone the address and "Call" come next, then the journey. A package that goes back adds its steps to the journey: "Handed back" (or
+> "Order cancelled"), then "Checked" (or "Return damaged"). File: `src/delivery/pages/DeliveryPage.tsx`.
+
+> **2026-12-04, Delivery Worker, "Changed by an Admin":** after the refusal the window closes and the page shows the message. On Record
+> outcome, and when the worker has no more work on the order, its link leads to where the package is now: Returns, Collect or My
+> deliveries. File: `src/delivery/components/OrderChanged.tsx`.
+
+> **2026-12-04, Delivery Worker, Sections 4.2 and 4.4:** new word `STOPPED` "Stopped" (Closed): an Admin changed the order during an
+> attempt. Gone with the pickup lists and the old follow-ups: "Claimed", "Collected", "Cannot collect", "Released", "On the way back",
+> "Waiting for client", "Waiting for Admin" and "On hold", and the flags "No scan for 30 min", "Reminder due" and "Final review". A
+> handed-back order reads "Awaiting Warehouse" here too.
+
+> **2026-12-04, Delivery Worker, Sections 12.10 and 13.2:** every window lists what it changes with arrows. Verbs: Collect, Start delivery,
+> Record outcome, Hand back to the warehouse (in a list row "Hand back"). Gone: Claim, Close list, Report problem, Report return.
 
 ### 19.5 Shared pages
 
-(None yet.)
+> **2026-11-23, Shared pages, Section 11.7:** in `GrandProject/WholeSystemUI/` the log in, welcome and change
+> password pages are copies of the AdminWebApp pages (same parts and words) that serve the Client, the
+> Warehouse Worker and the Delivery Worker. Because they serve three roles, the brand panel shows "LMS" and
+> "Logistics Management System" without a role name. Files: `src/shared/pages/AuthLayout.tsx`,
+> `LoginPage.tsx`, `WelcomePage.tsx`, `ChangePasswordPage.tsx`.
+
+> **2026-11-23, Shared pages, Section 17.4:** in test mode the log in page lists the sample accounts by role
+> (Client, Warehouse Worker, Delivery Worker), each with one line on what it shows and a small button
+> "Fill in client_0461". A role's start page is the first page of its own frame (`#/client/overview`,
+> `#/warehouse/...`, `#/delivery/...`); a role whose pages are not built in this app yet goes to the welcome
+> page, which says so in a note. An Admin account is told that the Admin pages are in the LMS Admin app.
+
+> **2026-11-23, Shared pages, Section 10.3:** the session timer, "Session ending soon" and the log in notices
+> work the same for every role; "Cancel" on Change password returns to the person's own start page.
 
 ---
 

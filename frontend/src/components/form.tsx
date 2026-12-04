@@ -116,13 +116,20 @@ export function TextAreaField({ label, value, onChange, help, error, optional, i
 export interface Option {
   value: string;
   label: string;
+  /** The option cannot be chosen now. Its label says why. */
+  disabled?: boolean;
+}
+
+export interface OptionGroup {
+  label: string;
+  options: Option[];
 }
 
 type SelectFieldProps = Omit<SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value"> & {
   label: ReactNode;
   value: string;
   onChange: (value: string) => void;
-  options: Option[];
+  options: Array<Option | OptionGroup>;
   help?: ReactNode;
   error?: string | null;
   fieldClassName?: string;
@@ -139,15 +146,24 @@ export function SelectField({ label, value, onChange, options, help, error, id, 
 }
 
 /** A select without its own label (for filter bars, which name it with aria-label). */
-export function SelectBox({ value, onChange, options, className, ...rest }: Omit<SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value"> & { value: string; onChange: (value: string) => void; options: Option[] }) {
+export function SelectBox({ value, onChange, options, className, ...rest }: Omit<SelectHTMLAttributes<HTMLSelectElement>, "onChange" | "value"> & { value: string; onChange: (value: string) => void; options: Array<Option | OptionGroup> }) {
+  const line = (o: Option) => (
+    <option key={o.value} value={o.value} disabled={o.disabled}>
+      {o.label}
+    </option>
+  );
   return (
     <span className={cn("relative block min-w-0", className)}>
       <select value={value} onChange={(e) => onChange(e.target.value)} className={cn(inputClass, "appearance-none pr-9")} {...rest}>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
+        {options.map((o) =>
+          "options" in o ? (
+            <optgroup key={o.label} label={o.label}>
+              {o.options.map(line)}
+            </optgroup>
+          ) : (
+            line(o)
+          ),
+        )}
       </select>
       <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
     </span>
@@ -197,9 +213,9 @@ export function ReasonField({
   single?: boolean;
 }) {
   return single ? (
-    <TextField label={label} value={value} onChange={onChange} help={help} error={error} autoComplete="off" />
+    <TextField label={label} value={value} onChange={onChange} help={help} error={error} autoComplete="off" maxLength={300} />
   ) : (
-    <TextAreaField label={label} value={value} onChange={onChange} help={help} error={error} />
+    <TextAreaField label={label} value={value} onChange={onChange} help={help} error={error} maxLength={300} />
   );
 }
 

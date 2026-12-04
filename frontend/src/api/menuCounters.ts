@@ -5,12 +5,25 @@ import { loadToday } from "./liveDashboard";
 
 interface MenuCounterResponse {
   adminViewMenuCounterOpenShortageCaseCount: number;
-  adminViewMenuCounterPendingClientInstructionCount: number;
+  adminViewMenuCounterPickingFailedCount: number;
+  adminViewMenuCounterReturnDamagedCount: number;
+  adminViewMenuCounterWaitingForDeliveryWorkerCount: number;
   adminViewMenuCounterUnresolvedRefundCount: number;
+  adminViewMenuCounterUnreadNotificationCount: number;
+}
+
+export interface MenuCounters {
+  warehouse: number;
+  pickingFailed: number;
+  returnDamaged: number;
+  waitingForDeliveryWorker: number;
+  refunds: number;
+  notifications: number;
 }
 
 interface MenuSummary {
-  counters: { warehouse: number; delivery: number; refunds: number };
+  counters: MenuCounters;
+  /** The open cases. Messages are not cases. */
   open: number;
   decidedToday?: number;
 }
@@ -30,14 +43,17 @@ export function useMenuCounters(): MenuSummary | null {
         const result = await getJson<MenuCounterResponse>("/api/admin/menu-counters");
         const counters = {
           warehouse: result.adminViewMenuCounterOpenShortageCaseCount,
-          delivery: result.adminViewMenuCounterPendingClientInstructionCount,
+          pickingFailed: result.adminViewMenuCounterPickingFailedCount,
+          returnDamaged: result.adminViewMenuCounterReturnDamagedCount,
+          waitingForDeliveryWorker: result.adminViewMenuCounterWaitingForDeliveryWorkerCount,
           refunds: result.adminViewMenuCounterUnresolvedRefundCount,
+          notifications: result.adminViewMenuCounterUnreadNotificationCount,
         };
         const decidedToday = await decisions;
         if (current && request === requestNumber) {
           setSummary({
             counters,
-            open: counters.warehouse + counters.delivery + counters.refunds,
+            open: counters.warehouse + counters.pickingFailed + counters.returnDamaged + counters.waitingForDeliveryWorker + counters.refunds,
             decidedToday,
           });
         }

@@ -8,14 +8,10 @@ export const {
   readClientAccount, saveDeliveryDefaults, readClientProducts, createClientOrder, readClientOrders,
   readAllClientOrders, readClientOrder, readClientOrderTracking, cancelClientOrder, startCheckout,
   answerTestPayment, readClientNotifications, readClientUnreadCount, markClientNotificationRead,
-  markAllClientNotificationsRead, readAfterFailure, changeOrderDeliveryDetails, requestRedelivery,
-  requestCancellation,
+  markAllClientNotificationsRead, readAfterFailure, changeOrderDeliveryDetails,
 } = api;
 
-export {
-  addNotice, availableOf, expireOrder, orderByReference, orderEvent, releaseHolds, requestRefund,
-  sweep, userName,
-} from "./standIn";
+export { addNotice, availableOf, expireOrder, orderByReference, orderEvent } from "./standIn";
 
 export { getClientDataVersion, subscribeToClientDataChanges } from "./live";
 

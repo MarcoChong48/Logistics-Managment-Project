@@ -1,6 +1,6 @@
 # LMS Admin web app
 
-The LMS Admin redesign uses React, TypeScript and Tailwind CSS. It connects to the accepted Stage 9 Spring Boot backend for Admin data, decisions, downloads, and shared sign-in, password and welcome flows.
+The LMS Admin redesign uses React, TypeScript and Tailwind CSS. It connects to the Spring Boot backend of the December 2026 change round for Admin data, decisions, downloads, and shared sign-in, password and welcome flows.
 
 ## Run the live preview
 
@@ -27,7 +27,7 @@ The production assets are staged for Spring under `.spring-preview/`. Spring ser
 | `src/pages/` | Admin and shared screens |
 | `scripts/stage-spring-preview.mjs` | Stages the React output at the related Spring resource paths |
 
-The scripts under `tests/` were authored for the original stand-in API and serve as design reference. The live preview uses the seeded test tools and Stage 9 routes.
+`tests/flows_live.py` and `tests/live_visual.py` check the pages on the live preview of port 18097 ([preview guide](../ADMIN_UI_PREVIEW.md)). The other scripts under `tests/` were written for the original stand-in API and serve as design reference, and so do `src/api/seed.ts`, `store.ts`, `queries.ts`, `actions.ts` and `testTools.ts`, of which the pages use only two types.
 
 ## Responsive layouts
 

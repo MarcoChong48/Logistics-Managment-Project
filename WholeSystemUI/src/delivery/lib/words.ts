@@ -1,11 +1,8 @@
-// The words of the Delivery pages (MASTER 13 and 19.4) and what the pages work out from the workspace: the phase
-// of each package with the worker, the counters of the menu, today's progress and the one next step.
+// The words of the Delivery pages (MASTER 13 and 19.4) and what the pages work out from the workspace: what each package needs,
+// the counters of the menu, today's progress and the one next step.
 
-import type { StatusLook } from "../../shared/lib/status";
-import { statusLook } from "../../shared/lib/status";
-import { displayCode } from "../../shared/lib/privacy";
 import { DELIVERY_LIVE } from "../../shared/liveMode";
-import type { PickupListView, ProblemReason, ProofType, Task, Workspace } from "../api/types";
+import type { CollectPackage, ProofType, ReturnRecord, Task, Workspace } from "../api/types";
 
 /** The failure reasons of a delivery attempt (backend codes), in the order of the reason select. */
 export const FAILURE_WORDS: Record<string, string> = {
@@ -19,9 +16,9 @@ export const FAILURE_WORDS: Record<string, string> = {
 };
 
 export const FAILURE_OPTIONS = ["CLIENT_NOT_HOME", "WRONG_ADDRESS", "CLIENT_REFUSED", "UNABLE_TO_CONTACT", "OTHER"] as const;
-export const PICKUP_UNAVAILABLE = "Pickup actions are pending integration.";
+export const COLLECT_UNAVAILABLE = "Collecting packages is pending integration.";
 export const ATTEMPTS_UNAVAILABLE = "Delivery actions are pending integration.";
-export const RETURNS_UNAVAILABLE = "Return actions are pending integration.";
+export const RETURNS_UNAVAILABLE = "Handing packages back is pending integration.";
 export const PROOFS_UNAVAILABLE = "Saving proof is pending integration.";
 
 /** What the client is told for each reason (the standard words, never the worker's note; Client 19.2). */
@@ -33,76 +30,66 @@ export const CLIENT_WORDS: Record<string, string> = {
   OTHER: "The delivery could not be completed.",
 };
 
-/** The collection problem reasons (MASTER 19.3 words) and what happens to the package (PROJECT_DETAILS 9.2). */
-export const PROBLEM_WORDS: Record<ProblemReason, string> = {
-  VEHICLE_FULL: "Vehicle full",
-  PACKAGING_DAMAGED: "Packaging damaged",
-  GOODS_DAMAGED: "Goods damaged or missing",
-  OTHER: "Other",
-};
-
-export const PROBLEM_HELP: Record<ProblemReason, string> = {
-  VEHICLE_FULL: "The package stays in the warehouse and goes on another list.",
-  PACKAGING_DAMAGED: "Nobody collects it until the warehouse repacks it.",
-  GOODS_DAMAGED: "The warehouse checks the goods and an Admin decides what happens next.",
-  OTHER: "Say what happened in the note. The warehouse reviews it.",
-};
-
 export const proofWords = (type: ProofType | string) => (type === "PHOTO" ? "Photo" : "Signature");
 
-/** "Pickup list 6": the name of a list in every sentence (its raw PL- code stays out of the pages). */
-export const listName = (id: string | number) => `Pickup list ${id}`;
+/** An Admin moved this delivery to another worker, so its details are with them and the package goes back to the warehouse. */
+export const isMoved = (task: Task) => task.recipientName === null;
 
-/** A pickup list's badge: "Open" waits (MASTER 19.3 and 19.4), the other words as in Section 4. */
-export function listLook(status: string): StatusLook {
-  return status === "OPEN" ? { label: "Open", family: "waiting" } : statusLook(status);
-}
+export type Phase = "start" | "road" | "failed" | "moved";
 
-export type Phase = "start" | "road" | "failed" | "back" | "reassigned";
-
-/** Where a package with the worker stands, for its badge, filter and step. */
-export function phaseOf(task: Task, attemptsEnabled = true): Phase {
-  if (task.returnPending) return "back";
-  if (attemptsEnabled && !task.canStart && !task.canDeliver && !task.canFail && !task.canReturn) return "reassigned";
+/** Where a package with the worker stands, for its filter and its step. */
+export function phaseOf(task: Task): Phase {
+  if (isMoved(task)) return "moved";
   if (task.status === "SHIPPED") return "start";
-  if (task.status === "OUT_FOR_DELIVERY") return "road";
-  return "failed";
+  return task.status === "OUT_FOR_DELIVERY" ? "road" : "failed";
 }
 
-/** The badge word of a package with the worker: its order status, or "On the way back" once its return is reported. */
-export const taskWord = (task: Task) => (task.returnPending ? "AWAITING_WAREHOUSE" : task.status);
+/** A failed or moved delivery that the worker should hand back. A package to start can go back too, when something is wrong with it. */
+export const mustGoBack = (task: Task) => task.canReturn && phaseOf(task) !== "start";
 
-const PHASE_ORDER: Record<Phase, number> = { road: 0, start: 1, failed: 2, back: 3, reassigned: 4 };
+const PHASE_ORDER: Record<Phase, number> = { road: 0, start: 1, failed: 2, moved: 3 };
 
-/** Packages that wait for the worker first: on the way, then to start, then failed, then on the way back. */
-export function sortTasks(tasks: Task[], workspace: Workspace): Task[] {
+/** Packages that wait for the worker first: on the way, then to start, then failed, then moved. */
+export function sortTasks(workspace: Workspace): Task[] {
   const started = (task: Task) => workspace.attempts.find((a) => a.id === task.activeAttemptId)?.startedAt ?? Number.MAX_SAFE_INTEGER;
-  const rank = (task: Task) => PHASE_ORDER[phaseOf(task, workspace.capabilities.attempts)];
-  return tasks.slice().sort((a, b) => rank(a) - rank(b) || started(a) - started(b) || a.orderReference.localeCompare(b.orderReference));
+  return workspace.tasks.slice().sort((a, b) => PHASE_ORDER[phaseOf(a)] - PHASE_ORDER[phaseOf(b)] || started(a) - started(b) || a.orderReference.localeCompare(b.orderReference));
 }
 
-/** Packages that still wait for collection on a claimed list. */
-export const waitingOn = (list: PickupListView) => list.packages.filter((p) => p.collectionOutcome === "PENDING").length;
-export const collectedOn = (list: PickupListView) => list.packages.filter((p) => p.collectionOutcome === "COLLECTED").length;
+/** The badge of a return. The package of a cancelled order only has to come back. */
+export function returnWord(r: ReturnRecord): string {
+  if (r.status === "AWAITING_WAREHOUSE") return r.bringBack ? "CANCELLED" : "AWAITING_WAREHOUSE";
+  return r.status === "CLOSED" ? "CLOSED" : (r.result ?? "RECEIVED");
+}
+
+/** True when the package had to come back because an Admin cancelled its order; the worker did not hand it back. */
+export const isCancelled = (r: ReturnRecord) => r.recordedByAdmin && (r.bringBack || r.result === "CANCELLED");
+
+/** What a finished return means for the worker. */
+export const RETURN_WORDS: Record<string, string> = {
+  READY_FOR_REDELIVERY: "The Warehouse checked the package: all items are good.",
+  RETURN_DAMAGED: "The Warehouse checked the package: items are broken or missing.",
+  CANCELLED: "The Warehouse checked the package. The order stays cancelled.",
+  RECEIVED: "The Warehouse received the package.",
+  CLOSED: "An Admin closed this return.",
+};
+
+/** Packages that were handed back or must come back, and that the Warehouse has not checked yet. They are still with the worker. */
+export const onTheWayBack = (workspace: Workspace): ReturnRecord[] => workspace.returns.filter((r) => r.status === "AWAITING_WAREHOUSE").sort((a, b) => a.createdAt - b.createdAt);
 
 export interface Counts {
-  /** Lists to claim, plus packages to collect on claimed lists. */
-  pickup: number;
-  listsToClaim: number;
-  packagesToCollect: number;
-  /** Packages to start or to record. */
+  toCollect: number;
+  /** Packages with the worker that wait for a step: to start, to record or to hand back. */
   deliveries: number;
   toStart: number;
   onTheWay: number;
-  /** Failed deliveries to report, plus reported returns still with the worker. */
+  toHandBack: number;
+  /** Packages to bring to the warehouse. */
   returns: number;
-  toReport: number;
-  toBringBack: number;
   deliveredToday: number;
   failedToday: number;
-  /** Packages with the worker that are still to deliver (to start or on the way; not returned, not reassigned). */
+  /** Packages with the worker that are still to deliver (to start or on the way). */
   stillToGo: number;
-  /** Every package in the worker's custody ("with you"), the moved and returned ones too. */
+  /** Every package in the worker's custody ("with you"), the ones on their way back too. */
   withYou: number;
   /** Packages with the worker whose delivery an Admin moved to another worker. */
   moved: number;
@@ -111,62 +98,67 @@ export interface Counts {
 }
 
 export function countsOf(workspace: Workspace, startOfDay: number): Counts {
-  const lists = workspace.pickupLists;
-  const listsToClaim = lists.filter((l) => l.status === "OPEN").length;
-  const packagesToCollect = lists.filter((l) => l.status === "CLAIMED").reduce((sum, l) => sum + waitingOn(l), 0);
-  const tasks = workspace.tasks;
-  const phases = tasks.map((task) => phaseOf(task, workspace.capabilities.attempts));
+  const { tasks } = workspace;
   const toStart = tasks.filter((t) => t.canStart).length;
   const onTheWay = tasks.filter((t) => t.canDeliver).length;
-  const toReport = tasks.filter((t) => t.status === "DELIVERY_FAILED" && t.canReturn).length;
-  const toBringBack = tasks.filter((t) => t.returnPending).length;
+  const toHandBack = tasks.filter(mustGoBack).length;
+  const returns = onTheWayBack(workspace).length;
   const ended = workspace.attempts.filter((a) => a.endedAt !== null && a.endedAt >= startOfDay);
+  const phases = tasks.map(phaseOf);
   return {
-    pickup: listsToClaim + packagesToCollect,
-    listsToClaim,
-    packagesToCollect,
-    deliveries: toStart + onTheWay,
+    toCollect: workspace.toCollect.length,
+    deliveries: toStart + onTheWay + toHandBack,
     toStart,
     onTheWay,
-    returns: toReport + toBringBack,
-    toReport,
-    toBringBack,
+    toHandBack,
+    returns,
     deliveredToday: ended.filter((a) => a.outcome === "DELIVERED").length,
     failedToday: ended.filter((a) => a.outcome === "FAILED").length,
     stillToGo: phases.filter((phase) => phase === "start" || phase === "road").length,
-    withYou: tasks.length,
-    moved: phases.filter((phase) => phase === "reassigned").length,
+    withYou: tasks.length + returns,
+    moved: phases.filter((phase) => phase === "moved").length,
     unread: workspace.notifications.filter((n) => !n.read).length,
     reviews: workspace.reviewQueue.length,
   };
 }
 
+/** The packages of one trip to the warehouse: those that wait there, and those that the worker collected and has not started. */
+export function collectionOf(workspace: Workspace): { waiting: CollectPackage[]; collected: Task[] } {
+  return { waiting: workspace.toCollect, collected: workspace.tasks.filter((t) => t.status === "SHIPPED") };
+}
+
 export type NextStep =
   | { kind: "record"; task: Task; since: number | null }
-  | { kind: "start"; task: Task }
-  | { kind: "collect"; list: PickupListView }
-  | { kind: "close"; list: PickupListView }
-  | { kind: "claim"; list: PickupListView }
-  | { kind: "return"; task: Task }
-  | { kind: "clear" };
+  | { kind: "start" | "handBack"; task: Task }
+  | { kind: "collect" | "bring" | "clear" };
 
 /** The worker's one next step, in the order of the round (MASTER 19.4, Next step card). */
 export function nextStepOf(workspace: Workspace): NextStep {
-  const sorted = sortTasks(workspace.tasks, workspace);
-  const road = sorted.find((t) => t.canDeliver);
+  const tasks = sortTasks(workspace);
+  const road = tasks.find((t) => t.canDeliver);
   if (road) return { kind: "record", task: road, since: workspace.attempts.find((a) => a.id === road.activeAttemptId)?.startedAt ?? null };
-  const start = sorted.find((t) => t.canStart);
+  const start = tasks.find((t) => t.canStart);
+  const toCollect = workspace.capabilities.pickup && workspace.toCollect.length > 0;
+  // Somebody who collected a package and has not driven off since is still at the shelf.
+  const loaded = Math.max(...tasks.filter((t) => t.canStart).map((t) => t.collectedAt));
+  if (start && toCollect && !workspace.attempts.some((a) => a.startedAt >= loaded)) return { kind: "collect" };
   if (start) return { kind: "start", task: start };
-  const pickupLists = workspace.capabilities.pickup ? workspace.pickupLists : [];
-  const collecting = pickupLists.filter((l) => l.status === "CLAIMED" && waitingOn(l) > 0).sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0))[0];
-  if (collecting) return { kind: "collect", list: collecting };
-  const done = pickupLists.filter((l) => l.status === "CLAIMED" && waitingOn(l) === 0).sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0))[0];
-  if (done) return { kind: "close", list: done };
-  const claim = pickupLists.filter((l) => l.status === "OPEN").sort((a, b) => a.createdAt - b.createdAt)[0];
-  if (claim) return { kind: "claim", list: claim };
-  const failed = sorted.find((t) => t.status === "DELIVERY_FAILED" && t.canReturn);
-  if (failed) return { kind: "return", task: failed };
-  return { kind: "clear" };
+  const back = tasks.find(mustGoBack);
+  if (back) return { kind: "handBack", task: back };
+  if (toCollect) return { kind: "collect" };
+  return { kind: onTheWayBack(workspace).length > 0 ? "bring" : "clear" };
+}
+
+/** The number on the box of an order. It names the package everywhere, because the order references of the live system are long. */
+export function packageIDOf(workspace: Workspace, reference: string): string | undefined {
+  const isIt = (row: { orderReference: string }) => row.orderReference === reference;
+  return [...workspace.tasks, ...workspace.toCollect].find(isIt)?.id ?? [...workspace.attempts, ...workspace.returns, ...workspace.retainedSummaries].find(isIt)?.packageId;
+}
+
+/** "package 230", "packages 221 and 224", "packages 221, 224 and 236": the boxes by their numbers. */
+export function packageNames(ids: string[]): string {
+  if (ids.length < 2) return `package ${ids[0] ?? ""}`;
+  return `packages ${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
 }
 
 /** Delivery details as lines (the saved address keeps its line breaks). */
@@ -175,47 +167,17 @@ export const addressLines = (address: string | null) => (address ?? "").split(/\
 /** The phone number for a tel: link (digits and a leading +). */
 export const dialable = (phone: string | null) => (phone ?? "").replace(/[^+\d]/g, "");
 
-export interface ReviewLine {
-  title: string;
-  flag: { label: string; family: "waiting" };
-  text: string;
-  to: string;
-  /** The words of the link to the list or order ("Open pickup list 1", "Open order ORD-10222"). */
-  linkLabel: string;
-}
-
-/** A review of the queue in the Delivery pages' words (the backend's titles and place-holder messages are not shown). */
-export function reviewLine(review: Workspace["reviewQueue"][number], workspace: Workspace): ReviewLine {
-  switch (review.type) {
-    case "STALE_CLAIM": {
-      const list = workspace.pickupLists.find((l) => l.qrCode === review.reference);
-      const name = list ? listName(list.id) : "A pickup list";
-      return { title: `${name}: no scan for 30 minutes`, flag: { label: "No scan for 30 min", family: "waiting" }, text: "A Warehouse Worker or an Admin reviews the list before its uncollected packages are released. Close it when you have taken what you can.", to: list ? `/delivery/pickup/${list.id}` : "/delivery/pickup", linkLabel: list ? `Open ${name.toLowerCase()}` : "Open pickup" };
-    }
-    case "REPEATED_FAILURE":
-      return { title: `Order ${review.reference} failed twice`, flag: { label: "Review", family: "waiting" }, text: "An Admin reviews this delivery before it is tried again.", to: `/delivery/deliveries/${review.reference}`, linkLabel: `Open order ${review.reference}` };
-    case "FINAL_REVIEW":
-      return { title: `Order ${review.reference}: no answer from the client for 7 days`, flag: { label: "Final review", family: "waiting" }, text: "An Admin decides what happens to the returned package. Nothing to do for you.", to: `/delivery/deliveries/${review.reference}`, linkLabel: `Open order ${review.reference}` };
-    default:
-      return { title: `Order ${review.reference}: no answer from the client for 3 days`, flag: { label: "Reminder due", family: "waiting" }, text: "An Admin reminds the client to choose redelivery or cancellation. Nothing to do for you.", to: `/delivery/deliveries/${review.reference}`, linkLabel: `Open order ${review.reference}` };
-  }
-}
-
 /** True for a text that is an order or package code: the only search words a page may keep in its address. */
 export const isCodeSearch = (text: string) => /^(?:ORD|PKG|TEST)-[A-Z0-9-]+$/i.test(text.trim());
 
 const PACKAGE_UUID = /^ORD-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-PACKAGE$/i;
 
-export const displayDeliveryCode = (code: string) => PACKAGE_UUID.test(code) ? code : displayCode(code);
-
-/** A list code or package code as typed: the backend compares stored codes exactly. */
+/** A package ID or package code as typed: the backend compares stored codes exactly. */
 export function normaliseCode(code: string): string {
   const text = code.trim().slice(0, 160);
-  if (/^pl-/i.test(text)) return `PL-${text.slice(3).toLowerCase()}`;
   const uuid = DELIVERY_LIVE ? PACKAGE_UUID.exec(text)?.[1] : undefined;
   if (uuid) return `ORD-${uuid.toLowerCase()}-PACKAGE`;
-  if (/^(pkg|ord|test)-/i.test(text)) return text.toUpperCase();
-  return text;
+  return /^(pkg|ord|test)-/i.test(text) ? text.toUpperCase() : text;
 }
 
 /** The lines of an item summary ("2 × Gel pens, black, 1 × Mug"): a product name may hold commas, a new line starts at "N ×". */

@@ -9,6 +9,7 @@ import { ChevronDown } from "lucide-react";
 import { BackLink, Button, InlineMessage, MessagePlace, Note, PageHeader, Slip, SlipBody, SlipHeader, TimeText } from "../../shared/components/ui";
 import { Tabs } from "../../shared/components/Tabs";
 import { CaptureBox } from "../../shared/components/CaptureBox";
+import { isOver } from "../../shared/components/ChangedByAdmin";
 import { ConfirmDialog, afterClose } from "../../shared/components/ConfirmDialog";
 import { SelectField, TextAreaField } from "../../shared/components/form";
 import { useToast } from "../../shared/components/Toast";
@@ -17,16 +18,19 @@ import { useListParams } from "../../shared/lib/useListParams";
 import { useWideTables } from "../../shared/lib/useMediaQuery";
 import { formatAge, formatClock } from "../../shared/lib/format";
 import { now } from "../../shared/lib/clock";
-import { fail } from "../../shared/lib/result";
-import { cn } from "../../shared/lib/cn";
+import { fail, ok } from "../../shared/lib/result";
 import { recordOutcome, uploadProof } from "../api/delivery";
 import type { Proof, ProofType, Task } from "../api/types";
 import { LoadFailed, PageLoading, Refused } from "../components/PageStates";
+import { ActionBar } from "../components/ActionBar";
 import { DeliveringTo } from "../components/DeliveringTo";
+import { Change } from "../components/Dialogs";
 import { LostAnswer } from "../components/LostAnswer";
+import { OrderChanged } from "../components/OrderChanged";
+import { OrderCode } from "../components/OrderCode";
 import { ProofWindow } from "../components/ProofWindow";
-import { ATTEMPTS_UNAVAILABLE, CLIENT_WORDS, FAILURE_OPTIONS, FAILURE_WORDS, PROOFS_UNAVAILABLE, proofWords } from "../lib/words";
-import { isLost, lostWords, usePendingChange } from "../lib/usePendingChange";
+import { ATTEMPTS_UNAVAILABLE, CLIENT_WORDS, FAILURE_OPTIONS, FAILURE_WORDS, PROOFS_UNAVAILABLE, packageIDOf, proofWords } from "../lib/words";
+import { isLost, lostWords, usePendingChange, useWaitingChange } from "../lib/usePendingChange";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png"];
 
@@ -38,7 +42,7 @@ export function RecordOutcomePage() {
   const workspace = useDeliveryWorkspace();
   const { values, set } = useListParams({ outcome: "delivered" });
   const task = workspace.data?.tasks.find((t) => t.orderReference === reference) ?? null;
-  const packageId = task?.id ?? workspace.data?.attempts.find((a) => a.orderReference === reference)?.packageId;
+  const packageId = workspace.data ? packageIDOf(workspace.data, reference) : undefined;
   const change = usePendingChange(`package:${packageId ?? reference}`);
   const attempt = workspace.data?.attempts.find((a) => a.id === task?.activeAttemptId) ?? null;
   const proofs = useMemo(() => attempt?.proofs ?? [], [attempt]);
@@ -53,6 +57,8 @@ export function RecordOutcomePage() {
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
   const [recorded, setRecorded] = useState(false);
+  const [over, setOver] = useState<string | null>(null);
+  const { pending } = useWaitingChange();
 
   // A typed reason or note is lost when the page closes: the browser asks first (Web Interface Guidelines, Step D).
   const typed = !recorded && (reason !== "" || note.trim() !== "");
@@ -65,21 +71,28 @@ export function RecordOutcomePage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [typed]);
 
-  const back = <BackLink to={`/delivery/deliveries/${reference}`} className="max-w-full whitespace-normal! [overflow-wrap:anywhere]">Back to order {reference}</BackLink>;
+  const back = <BackLink to={`/delivery/deliveries/${reference}`} className="max-w-full whitespace-normal! [overflow-wrap:anywhere]">Back to {packageId ? `package ${packageId}` : `order ${reference}`}</BackLink>;
   if (workspace.status === "loading") return <PageLoading title="Record outcome" back={back} />;
   if (workspace.status === "error" || !workspace.data) return <LoadFailed title="Record outcome" message={workspace.message} onRetry={workspace.reload} back={back} />;
+  if (over)
+    return (
+      <>
+        <PageHeader back={back} title="Record outcome" />
+        <OrderChanged over={{ reference, message: over }} workspace={workspace.data} link />
+      </>
+    );
   if (!workspace.data.capabilities.attempts)
     return <Refused title="Record outcome" back={back} message={ATTEMPTS_UNAVAILABLE} sentence="You can still view your deliveries and their history." action={{ to: "/delivery/deliveries", label: "Back to my deliveries" }} />;
   if (!task || !(task.canDeliver || task.canFail))
     return (
       <>
         <Refused title="Record outcome" back={back} message={`No delivery of order ${reference} is on the way with you.`} sentence="An outcome is recorded only for a delivery you started. Start it on My deliveries first." action={{ to: "/delivery/deliveries", label: "Back to my deliveries" }} />
-        {change.pending && <LostAnswer pending={change.pending} onRetry={change.retry} />}
+        <LostAnswer className="mt-5" />
       </>
     );
 
   const t: Task = task;
-  const blocked = change.pending ? "Retry the last change first." : null;
+  const blocked = pending ? "Retry the last change first." : null;
   const current = (type: ProofType): Proof | null => (type in pick ? (proofs.find((p) => p.id === pick[type]) ?? null) : (proofs.filter((p) => p.type === type).at(-1) ?? null));
   const signature = current("SIGNATURE");
   const photo = current("PHOTO");
@@ -98,7 +111,7 @@ export function RecordOutcomePage() {
     if (file.size > limitBytes) return setBoxError({ type, text: `Choose a picture no larger than ${limitMB} MB.` });
     setSaving(type);
     await change.run({
-      what: `the ${proofWords(type).toLowerCase()} of order ${t.orderReference}`,
+      what: `the ${proofWords(type).toLowerCase()} of package ${t.id}`,
       retryLabel: `Retry saving the ${proofWords(type).toLowerCase()}`,
       send: (id) => uploadProof(t.id, type, file, id),
       after: (result) => {
@@ -106,7 +119,8 @@ export function RecordOutcomePage() {
           const id = result.data.id;
           setPick((now) => ({ ...now, [type]: id }));
           setSaved(`${proofWords(type)} saved.`);
-        } else if (!result.ok) setBoxError({ type, text: result.message });
+        } else if (isOver(result.code)) setOver(result.message);
+        else if (!result.ok) setBoxError({ type, text: result.message });
       },
     });
     setSaving(null);
@@ -115,7 +129,7 @@ export function RecordOutcomePage() {
   const record = async (outcome: "DELIVERED" | "FAILED") => {
     const input = outcome === "DELIVERED" ? { outcome, reason: null, note: null, proofIds: selected } : { outcome, reason, note: note.trim(), proofIds: [] as string[] };
     const result = await change.run({
-      what: `the outcome of order ${t.orderReference}`,
+      what: `the outcome of package ${t.id}`,
       retryLabel: "Retry the outcome",
       confirmation: outcome,
       send: (id) => recordOutcome(t.id, input, id),
@@ -126,12 +140,17 @@ export function RecordOutcomePage() {
           // The Overview shows the delivered band with today's count and the next stop (after Step C).
           navigate(`/delivery/overview?done=${t.orderReference}`);
         } else {
-          afterClose(() => toast.show("success", `The failed delivery of order ${t.orderReference} is saved. Report the return next.`));
+          afterClose(() => toast.show("success", `The failed delivery of package ${t.id} is saved. Hand it back next.`));
           navigate(`/delivery/deliveries/${t.orderReference}`);
         }
       },
     });
-    return isLost(result) ? fail(lostWords(`the outcome of order ${t.orderReference}`)) : result;
+    if (isOver(result.code)) {
+      setRecorded(true);
+      setOver(result.message);
+      return ok("");
+    }
+    return isLost(result) ? fail(lostWords(`the outcome of package ${t.id}`)) : result;
   };
 
   const since = attempt?.startedAt ?? null;
@@ -164,15 +183,15 @@ export function RecordOutcomePage() {
         title="Record outcome"
         count={
           <>
-            Order <span className="whitespace-nowrap">{t.orderReference}</span>
+            Package {t.id}, order <OrderCode reference={t.orderReference} />
             {since ? `, on the way since ${formatClock(since)} (${formatAge(since, now())})` : ""}.
           </>
         }
       />
 
-      <div className={cn("grid items-start gap-5 lg:gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]", !wide && "pb-28")}>
+      <div className="grid items-start gap-5 lg:gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div className="grid min-w-0 content-start gap-5 lg:gap-6">
-          {change.pending && <LostAnswer pending={change.pending} onRetry={change.retry} />}
+          {wide && <LostAnswer />}
           <Slip labelledBy="outcomeTitle">
             <h2 id="outcomeTitle" className="sr-only">
               Outcome
@@ -248,7 +267,7 @@ export function RecordOutcomePage() {
                     help={reason ? `The client is told: “${CLIENT_WORDS[reason]}”` : "The client sees a standard sentence for the reason, never your note."}
                   />
                   <TextAreaField label={needsNote ? "Note (required for Other)" : "Note"} optional={!needsNote} value={note} onChange={setNote} maxLength={600} help="Stays with the attempt for the warehouse and the Admin. The client never sees it." />
-                  <InlineMessage kind="information">You keep the package after a failed delivery. Report its return next and bring it to the warehouse.</InlineMessage>
+                  <InlineMessage kind="information">You keep the package after a failed delivery. Hand it back to the warehouse next.</InlineMessage>
                   {wide && <div className="border-t border-line pt-4">{mainAction}</div>}
                 </SlipBody>
               </div>
@@ -264,48 +283,42 @@ export function RecordOutcomePage() {
         </Slip>
       </div>
 
-      {!wide && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3 shadow-raised">{mainAction}</div>}
+      {!wide && <ActionBar>{mainAction}</ActionBar>}
 
       {confirm === "delivered" && (
         <ConfirmDialog
-          title={
-            <>
-              Confirm delivery of order <span className="whitespace-nowrap">{t.orderReference}</span>?
-            </>
-          }
+          title={`Confirm delivery of package ${t.id}?`}
           confirmLabel="Confirm delivered"
           busyLabel="Recording…"
           onClose={() => setConfirm(null)}
           onConfirm={() => record("DELIVERED")}
           onSuccess={() => setConfirm(null)}
         >
-          <ul className="list-disc space-y-1.5 pl-5">
-            <li>Proof: {proofLine}.</li>
-            <li>The order becomes Delivered and the client is told.</li>
-            <li>Its delivery details and proof leave your pages.</li>
+          <p>
+            Delivered to {t.recipientName}. Proof: {proofLine}.
+          </p>
+          <ul className="space-y-2">
+            <Change>The order becomes Delivered and the client is told.</Change>
+            <Change>Its delivery details and proof leave your pages.</Change>
           </ul>
         </ConfirmDialog>
       )}
       {confirm === "failed" && (
         <ConfirmDialog
-          title={
-            <>
-              Record the failed delivery of order <span className="whitespace-nowrap">{t.orderReference}</span>?
-            </>
-          }
+          title={`Record the failed delivery of package ${t.id}?`}
           confirmLabel="Record failed attempt"
           busyLabel="Recording…"
           onClose={() => setConfirm(null)}
           onConfirm={() => record("FAILED")}
           onSuccess={() => setConfirm(null)}
         >
-          <ul className="list-disc space-y-1.5 pl-5">
-            <li>
-              Reason: {FAILURE_WORDS[reason]}
-              {note.trim() ? ", with your note" : ""}.
-            </li>
-            <li>The client is told: “{CLIENT_WORDS[reason]}”</li>
-            <li>The order becomes Delivery failed. You keep the package: report its return next.</li>
+          <p>
+            Reason: {FAILURE_WORDS[reason]}
+            {note.trim() ? ", with your note" : ""}.
+          </p>
+          <ul className="space-y-2">
+            <Change>The client is told: “{CLIENT_WORDS[reason]}”</Change>
+            <Change>The order becomes Delivery failed. You keep the package: hand it back next.</Change>
           </ul>
         </ConfirmDialog>
       )}

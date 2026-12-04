@@ -33,12 +33,13 @@ const WarehouseOverviewPage = lazy(() => import("./warehouse/pages/OverviewPage"
 const WarehouseMyOrdersPage = lazy(() => import("./warehouse/pages/MyOrdersPage").then((m) => ({ default: m.MyOrdersPage })));
 const WarehouseAvailablePage = lazy(() => import("./warehouse/pages/AvailableOrdersPage").then((m) => ({ default: m.AvailableOrdersPage })));
 const WarehousePickingTaskPage = lazy(() => import("./warehouse/pages/PickingTaskPage").then((m) => ({ default: m.PickingTaskPage })));
-const WarehousePickupListsPage = lazy(() => import("./warehouse/pages/PickupListsPage").then((m) => ({ default: m.PickupListsPage })));
-const WarehousePickupListPage = lazy(() => import("./warehouse/pages/PickupListPage").then((m) => ({ default: m.PickupListPage })));
+const WarehouseReadyForPickupPage = lazy(() => import("./warehouse/pages/ReadyForPickupPage").then((m) => ({ default: m.ReadyForPickupPage })));
+const WarehousePackingPage = lazy(() => import("./warehouse/pages/PackingPage").then((m) => ({ default: m.PackingPage })));
 const WarehouseReturnsPage = lazy(() => import("./warehouse/pages/ReturnsPage").then((m) => ({ default: m.ReturnsPage })));
-const WarehouseReceiveReturnPage = lazy(() => import("./warehouse/pages/ReceiveReturnPage").then((m) => ({ default: m.ReceiveReturnPage })));
+const WarehouseCheckReturnPage = lazy(() => import("./warehouse/pages/CheckReturnPage").then((m) => ({ default: m.CheckReturnPage })));
 const WarehouseNotificationsPage = lazy(() => import("./warehouse/pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
 const WarehouseStockPage = lazy(() => import("./warehouse/pages/StockPage").then((m) => ({ default: m.StockPage })));
+const WarehouseProductStockPage = lazy(() => import("./warehouse/pages/ProductStockPage").then((m) => ({ default: m.ProductStockPage })));
 const WarehouseHistoryPage = lazy(() => import("./warehouse/pages/HistoryPage").then((m) => ({ default: m.HistoryPage })));
 const WarehouseOrderPage = lazy(() => import("./warehouse/pages/OrderPage").then((m) => ({ default: m.OrderPage })));
 const WarehouseScanLogPage = lazy(() => import("./warehouse/pages/ScanLogPage").then((m) => ({ default: m.ScanLogPage })));
@@ -47,8 +48,7 @@ const WarehouseNotFoundPage = lazy(() => import("./warehouse/pages/WarehouseNotF
 
 const DeliveryFrame = lazy(() => import("./delivery/DeliveryFrame").then((m) => ({ default: m.DeliveryFrame })));
 const DeliveryOverviewPage = lazy(() => import("./delivery/pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
-const DeliveryPickupPage = lazy(() => import("./delivery/pages/PickupPage").then((m) => ({ default: m.PickupPage })));
-const DeliveryPickupListPage = lazy(() => import("./delivery/pages/PickupListPage").then((m) => ({ default: m.PickupListPage })));
+const DeliveryCollectPage = lazy(() => import("./delivery/pages/CollectPage").then((m) => ({ default: m.CollectPage })));
 const DeliveryDeliveriesPage = lazy(() => import("./delivery/pages/DeliveriesPage").then((m) => ({ default: m.DeliveriesPage })));
 const DeliveryDeliveryPage = lazy(() => import("./delivery/pages/DeliveryPage").then((m) => ({ default: m.DeliveryPage })));
 const DeliveryRecordOutcomePage = lazy(() => import("./delivery/pages/RecordOutcomePage").then((m) => ({ default: m.RecordOutcomePage })));
@@ -76,19 +76,20 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/warehouse\/tasks\/([^/]+)$/, "Picking task $1 - LMS Warehouse"],
   [/^\/warehouse\/tasks/, "My orders - LMS Warehouse"],
   [/^\/warehouse\/available/, "Available orders - LMS Warehouse"],
-  [/^\/warehouse\/pickup-lists\/([^/]+)$/, "Pickup list $1 - LMS Warehouse"],
-  [/^\/warehouse\/pickup-lists/, "Pickup lists - LMS Warehouse"],
-  [/^\/warehouse\/returns\/([^/]+)$/, "Receive return - LMS Warehouse"],
+  [/^\/warehouse\/ready-for-pickup\/([^/]+)$/, "Packing and pickup of $1 - LMS Warehouse"],
+  [/^\/warehouse\/ready-for-pickup/, "Ready for pickup - LMS Warehouse"],
+  [/^\/warehouse\/returns\/([^/]+)$/, "Check return - LMS Warehouse"],
   [/^\/warehouse\/returns/, "Returns - LMS Warehouse"],
   [/^\/warehouse\/notifications/, "Notifications - LMS Warehouse"],
+  [/^\/warehouse\/stock\/([^/]+)$/, "Stock of $1 - LMS Warehouse"],
   [/^\/warehouse\/stock/, "Stock - LMS Warehouse"],
+  [/^\/warehouse\/history\/([^/]+)\/packing$/, "Packing and pickup of $1 - LMS Warehouse"],
   [/^\/warehouse\/history\/([^/]+)$/, "Order $1 - LMS Warehouse"],
   [/^\/warehouse\/history/, "All orders history - LMS Warehouse"],
   [/^\/warehouse\/scan-log/, "Scan log - LMS Warehouse"],
   [/^\/warehouse\/test-tools/, "Test tools - LMS Warehouse"],
   [/^\/delivery\/overview/, "Overview - LMS Delivery"],
-  [/^\/delivery\/pickup\/([^/]+)$/, "Pickup list $1 - LMS Delivery"],
-  [/^\/delivery\/pickup/, "Pickup - LMS Delivery"],
+  [/^\/delivery\/collect/, "Collect - LMS Delivery"],
   [/^\/delivery\/deliveries\/([^/]+)\/outcome$/, "Record outcome of order $1 - LMS Delivery"],
   [/^\/delivery\/deliveries\/([^/]+)$/, "Order $1 - LMS Delivery"],
   [/^\/delivery\/deliveries/, "My deliveries - LMS Delivery"],
@@ -109,9 +110,7 @@ function PageTitle() {
       const reference = match.found?.[1] ?? "";
       try {
         const decoded = decodeURIComponent(reference);
-        const deliveryReference = location.pathname.startsWith("/delivery/pickup/")
-          ? /^[1-9][0-9]*$/.test(decoded)
-          : /^(?:ORD|TEST)-[A-Z0-9-]{1,64}$/i.test(decoded);
+        const deliveryReference = /^(?:ORD|TEST)-[A-Z0-9-]{1,64}$/i.test(decoded);
         document.title = DELIVERY_LIVE && reference && !deliveryReference
           ? "LMS Delivery"
           : match.title.replace("$1", decoded);
@@ -288,14 +287,17 @@ export function App() {
                   <Route path="tasks" element={<WarehouseMyOrdersPage />} />
                   <Route path="tasks/:reference" element={<WarehousePickingTaskPage />} />
                   <Route path="available" element={<WarehouseAvailablePage />} />
-                  <Route path="pickup-lists" element={<WarehousePickupListsPage />} />
-                  <Route path="pickup-lists/:id" element={<WarehousePickupListPage />} />
+                  <Route path="ready-for-pickup" element={<WarehouseReadyForPickupPage />} />
+                  <Route path="ready-for-pickup/:reference" element={<WarehousePackingPage from="ready" />} />
+                  <Route path="pickup-lists/*" element={<Navigate to="/warehouse/ready-for-pickup" replace />} />
                   <Route path="returns" element={<WarehouseReturnsPage />} />
-                  <Route path="returns/:id" element={<WarehouseReceiveReturnPage />} />
+                  <Route path="returns/:id" element={<WarehouseCheckReturnPage />} />
                   <Route path="notifications" element={<WarehouseNotificationsPage />} />
                   <Route path="stock" element={<WarehouseStockPage />} />
+                  <Route path="stock/:sku" element={<WarehouseProductStockPage />} />
                   <Route path="history" element={<WarehouseHistoryPage />} />
                   <Route path="history/:reference" element={<WarehouseOrderPage />} />
+                  <Route path="history/:reference/packing" element={<WarehousePackingPage from="history" />} />
                   <Route path="scan-log" element={<WarehouseScanLogPage />} />
                   <Route path="test-tools" element={!WAREHOUSE_LIVE && db.testModeIsEnabled ? <WarehouseTestToolsPage /> : <WarehouseNotFoundPage />} />
                   <Route path="*" element={<WarehouseNotFoundPage />} />
@@ -312,8 +314,8 @@ export function App() {
                 >
                   <Route index element={<Navigate to="/delivery/overview" replace />} />
                   <Route path="overview" element={<DeliveryOverviewPage />} />
-                  <Route path="pickup" element={<DeliveryPickupPage />} />
-                  <Route path="pickup/:id" element={<DeliveryPickupListPage />} />
+                  <Route path="collect" element={<DeliveryCollectPage />} />
+                  <Route path="pickup/*" element={<Navigate to="/delivery/collect" replace />} />
                   <Route path="deliveries" element={<DeliveryDeliveriesPage />} />
                   <Route path="deliveries/:reference" element={<DeliveryDeliveryPage />} />
                   <Route path="deliveries/:reference/outcome" element={<DeliveryRecordOutcomePage />} />

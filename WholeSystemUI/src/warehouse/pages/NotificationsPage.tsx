@@ -90,7 +90,7 @@ export function NotificationsPage() {
       <div className="grid gap-5 lg:gap-6">
         <Slip labelledBy="adminNoticesTitle">
           <SlipHeader
-            title="From Admins"
+            title="For you"
             titleID="adminNoticesTitle"
             count={adminRowList.length}
             controls={
@@ -102,17 +102,17 @@ export function NotificationsPage() {
             }
           />
           {adminRowList.length === 0 ? (
-            <EmptyState title="No notification yet.">An Admin’s decisions about your picking tasks and shortage cases appear here.</EmptyState>
+            <EmptyState title="No notification yet.">Messages about your picking tasks and returned packages appear here.</EmptyState>
           ) : (
             <NoticeList
-              label="Notifications from Admins"
+              label="Notifications for you"
               rows={adminRowList.map((n) => ({
                 id: String(n.notificationID),
                 title: noticeTitle(n.type),
                 text: n.message,
                 time: n.createdTime,
                 isRead: n.isRead,
-                link: n.orderReference ? { to: `/warehouse/history/${encodeURIComponent(n.orderReference)}`, label: `Open order ${n.orderReference}` } : null,
+                link: n.type === "WAREHOUSE_RETURN_COMING" ? { to: "/warehouse/returns", label: "Open returns", name: `Open returns for order ${n.orderReference}` } : n.orderReference ? { to: `/warehouse/history/${encodeURIComponent(n.orderReference)}`, label: `Open order ${n.orderReference}` } : null,
               }))}
               onMarkRead={markOne}
               busyID={busyID}

@@ -4,6 +4,7 @@
 // because it holds a button.
 
 import type { ReactNode } from "react";
+import { keepCodes } from "../lib/keepCodes";
 import { Button, Flag, TextLink, TimeText } from "./ui";
 
 export interface NoticeRow {
@@ -33,7 +34,7 @@ export function NoticeList({ rows, label, onMarkRead, busyID, disabled = false }
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
               {row.link && (
                 <TextLink to={row.link.to} aria-label={row.link.name}>
-                  {row.link.label}
+                  {keepCodes(row.link.label)}
                 </TextLink>
               )}
               {!row.isRead && onMarkRead && (
@@ -45,7 +46,7 @@ export function NoticeList({ rows, label, onMarkRead, busyID, disabled = false }
                   busyText="Marking…"
                   disabled={disabled}
                   onClick={() => onMarkRead(row.id)}
-                  aria-label={`Mark notice “${row.title}”${row.link ? ` of ${row.link.label.replace(/^Open /, "")}` : ""} as read`}
+                  aria-label={`Mark as read: “${row.title}”${row.link ? ` of ${row.link.label.replace(/^Open /, "")}` : ""}`}
                 >
                   Mark as read
                 </Button>

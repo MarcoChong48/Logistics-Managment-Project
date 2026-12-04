@@ -1,18 +1,18 @@
 import { ApiError, requestJson, type RequestOptions } from "../../shared/api/http";
-import { formatMoney } from "../../shared/lib/format";
 import { fail, ok, type ActionResult } from "../../shared/lib/result";
 import { handleLiveAccessError, readLiveSession } from "../../shared/liveSession";
 import { isOrderReference } from "../lib/orderReference";
-import type { AfterFailure, CreateOrderPayload, DeliveryDefaults, OrderSummary } from "./types";
+import { afterFailureOf } from "./afterFailure";
+import type { CreateOrderPayload, DeliveryDefaults, DeliveryDetailsInput, OrderSummary } from "./types";
 import * as wire from "./wire";
 
 const CLIENT = "/api/client";
 const ACCOUNT = CLIENT + "/account";
 const ORDERS = CLIENT + "/orders";
 const NOTIFICATIONS = CLIENT + "/notifications";
+const TEST_PAYMENTS = CLIENT + "/test-payments";
 const ACTION_WAIT_MS = 30_000;
 const ORDER_UNAVAILABLE = "This order is unavailable.";
-const REQUESTS_UNAVAILABLE = "Requests after a failed delivery are not switched on yet. Call the shop to record your choice.";
 
 type Identity = Pick<NonNullable<ReturnType<typeof readLiveSession>>, "username" | "userID">;
 
@@ -220,8 +220,8 @@ function cancelClientOrder(reference: string) {
     const order = wire.orderDetails(await readBound(identity, path, signal), reference);
     const cancelled = wire.cancelledOrder(await writeBound(identity, "POST", path + "/cancel", { signal }), reference);
     let message = "Order " + reference + " is cancelled.";
-    if (order.orderStatus === "READY_FOR_PICKING" && order.paymentAttempts.some((attempt) => attempt.status === "ACCEPTED")) {
-      message += " A full refund of " + formatMoney(order.totalAmountHkd) + " is requested.";
+    if (order.orderStatus === "READY_FOR_PICKING") {
+      message += " What you paid is refunded in full.";
     } else if (order.orderStatus === "AWAITING_PAYMENT" && order.paymentAttempts.some((attempt) => attempt.status === "PENDING")) {
       message += " If a payment still arrives, it is refunded in full.";
     }
@@ -248,8 +248,17 @@ function startCheckout(reference: string) {
   }, { refresh: "success" });
 }
 
-const answerTestPayment: (id: string, outcome: "PAY" | "DECLINE") => Promise<ActionResult<{ orderReference: string; accepted: boolean }>>
-  = async () => fail("Test payment is unavailable on this site.", { status: 404 });
+/** C1. The same answer comes again for a repeat, so a lost answer can be asked for once more. */
+function answerTestPayment(checkoutId: string, outcome: "PAY" | "DECLINE") {
+  return runAction(async (identity, signal) => {
+    const response = await writeBound(identity, "POST", TEST_PAYMENTS + "/" + encodeURIComponent(checkoutId), { body: { outcome }, signal });
+    return ok("", wire.testPayment(response));
+  }, {
+    refresh: "review",
+    timeout: timeoutError("", "CLIENT_TEST_PAYMENT_RESPONSE_TIMEOUT"),
+    message: (error) => error.status === 0 ? "The answer did not arrive. Try again: you pay only once." : error.message,
+  });
+}
 
 function readClientNotifications(cursor: string | null = null, limit = 20) {
   return runAction(async (identity) => ok("", wire.notices(await readBound(identity, pageUrl(NOTIFICATIONS, cursor, limit)))));
@@ -282,40 +291,27 @@ function markAllClientNotificationsRead() {
 }
 
 function readAfterFailure(reference: string) {
-  return runAction<AfterFailure | null>(async (identity) => {
-    const tracking = await orderTracking(identity, reference);
-    if (tracking.orderStatus !== "DELIVERY_FAILED" && tracking.orderStatus !== "READY_FOR_REDELIVERY") return ok("", null);
-    const failures = tracking.deliveryAttempts.filter((attempt) => attempt.outcome === "FAILED");
-    const latest = failures.findLast((attempt) => attempt.endedAt !== null);
-    if (latest?.endedAt == null) return ok("", null);
-    const failedAt = latest.endedAt;
-    const lastCustody = tracking.progression.findLast((event) =>
-      event.occurredAt >= failedAt && (event.type === "PACKAGE_RETURNED_TO_WAREHOUSE" || event.type === "PACKAGE_PICKED_UP"));
-    const returnedAt = lastCustody?.type === "PACKAGE_RETURNED_TO_WAREHOUSE" ? lastCustody.occurredAt : null;
-    return ok("", {
-      failedAt,
-      failureReason: latest.failureReason ?? "The delivery could not be completed.",
-      attemptCount: failures.length,
-      packageBack: returnedAt !== null,
-      returnedAt,
-      request: null,
-      canChangeDetails: false,
-      canRequest: false,
-      blockedReason: REQUESTS_UNAVAILABLE,
-    });
-  });
+  return runAction(async (identity) => ok("", afterFailureOf(await orderTracking(identity, reference))));
 }
 
-async function unavailableRequest(): Promise<ActionResult> {
-  return fail(REQUESTS_UNAVAILABLE, { status: 409, code: "CLIENT_REQUEST_NOT_ALLOWED" });
+/** C5 */
+function changeOrderDeliveryDetails(reference: string, input: DeliveryDetailsInput) {
+  return runAction(async (identity, signal) => {
+    const response = await writeBound(identity, "POST", orderUrl(reference) + "/delivery-details", { body: input, signal });
+    return ok("", wire.deliveryDetails(response));
+  }, {
+    refresh: "review",
+    timeout: timeoutError("", "CLIENT_ORDER_DETAILS_RESPONSE_TIMEOUT"),
+    message(error) {
+      if (error.status === 0) return "The answer did not arrive. Save the delivery details again.";
+      return error.code === "CLIENT_ORDER_INVALID" ? "Check the recipient name, the contact phone and the address, then save again." : error.message;
+    },
+  });
 }
 
 export const liveClientApi = {
   readClientAccount, saveDeliveryDefaults, readClientProducts, createClientOrder, readClientOrders,
   readAllClientOrders, readClientOrder, readClientOrderTracking, cancelClientOrder, startCheckout,
   answerTestPayment, readClientNotifications, readClientUnreadCount, markClientNotificationRead,
-  markAllClientNotificationsRead, readAfterFailure,
-  changeOrderDeliveryDetails: unavailableRequest,
-  requestRedelivery: unavailableRequest,
-  requestCancellation: unavailableRequest,
+  markAllClientNotificationsRead, readAfterFailure, changeOrderDeliveryDetails,
 };

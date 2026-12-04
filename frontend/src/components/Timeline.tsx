@@ -1,7 +1,18 @@
+import { cn } from "../lib/cn";
 import { formatClock, isoAttribute } from "../lib/format";
 
+interface TimelineEntry {
+  time: number;
+  text: string;
+  actor: string | null;
+  /** A second line, for example the reason of a decision. */
+  detail?: string | null;
+  /** Somebody decided this, so it stands out from what simply happened. */
+  isDecision?: boolean;
+}
+
 /** The order timeline, grouped by day. Each entry shows its hour and minute; datetime holds the full time. */
-export function Timeline({ days }: { days: Array<{ day: string; entries: Array<{ time: number; text: string; actor: string | null }> }> }) {
+export function Timeline({ days }: { days: Array<{ day: string; entries: TimelineEntry[] }> }) {
   return (
     <div className="space-y-6">
       {days.map((block) => (
@@ -16,7 +27,8 @@ export function Timeline({ days }: { days: Array<{ day: string; entries: Array<{
                     {formatClock(entry.time)}
                   </time>
                   <div className="min-w-0">
-                    <p className="break-words">{entry.text}</p>
+                    <p className={cn("[overflow-wrap:anywhere]", entry.isDecision && "font-semibold")}>{entry.text}</p>
+                    {entry.detail && <p className="[overflow-wrap:anywhere]">{entry.detail}</p>}
                     {entry.actor && <p className="text-small text-ink-muted">by {entry.actor}</p>}
                   </div>
                 </div>

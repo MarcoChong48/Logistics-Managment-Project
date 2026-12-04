@@ -1,246 +1,214 @@
-// The Client test tools of the stand-in (test mode only, page "Test tools"). They do what the Warehouse
-// Worker, the Delivery Worker, the Admin or the payment provider would do to one of the signed-in client's
-// orders, so every Client page state can be seen without those pages. They change the shared sample world
-// the same way the other roles' pages will (the same rows and event texts as the Admin seed).
-// On the live backend none of these exist for a Client session (migration file Part 6).
+// The Client test tools of the stand-in (test mode only, page "Test tools"): they do what the Warehouse Worker, the Delivery Worker, an
+// Admin or the payment provider would do to one of the signed-in client's orders, so every Client page state can be seen without their
+// pages. They change the shared sample world with the same rules as the pages of those roles (src/sample/fulfilment.ts). On the live
+// backend none of these exist for a Client session (migration file Part 6).
 
 import { commit, db, nextID } from "../../sample/store";
-import type { DeliveryPackage, Order } from "../../sample/types";
+import type { Order, OrderStatus } from "../../sample/types";
 import { failureCode } from "../../sample/clientWorld";
+import { cancelPicking, checkReturn, collectPackage, handBack, itemsOf, packageOf, packOrder, setOrderStatus } from "../../sample/fulfilment";
 import { request } from "../../shared/auth";
 import { now } from "../../shared/lib/clock";
 import { TIME } from "../../shared/lib/format";
 import { fail, ok, type ActionResult } from "../../shared/lib/result";
-import { addNotice, availableOf, expireOrder, orderByReference, orderEvent, requestRefund } from "./client";
+import { ORDER_STATUSES, statusLook } from "../../shared/lib/status";
+import { addNotice, availableOf, expireOrder, orderByReference, orderEvent } from "./client";
 
 const PICKER = "wh_picker_02";
 const DRIVER = "dl_driver_01";
 const ADMIN = "admin_main";
 
-function myOrder(reference: string): Order | ActionResult<never> {
-  const session = db.session;
-  const user = session ? db.users.find((u) => u.userID === session.userID) : undefined;
-  if (!user || session?.role !== "CLIENT") return fail("Log in as a client to use the test tools.", { status: 401 });
-  if (!db.testModeIsEnabled) return fail("Test tools work only in test mode.", { status: 403 });
-  return orderByReference(reference, user) ?? fail("Choose one of your orders.", { field: "order" });
+/** Runs a tool on one of the orders of the client who is logged in. */
+function tool(reference: string, work: (o: Order, time: number) => ActionResult): Promise<ActionResult> {
+  return request(() => {
+    const session = db.session;
+    const user = session ? db.users.find((u) => u.userID === session.userID) : undefined;
+    if (!user || session?.role !== "CLIENT") return fail("Log in as a client to use the test tools.", { status: 401 });
+    if (!db.testModeIsEnabled) return fail("Test tools work only in test mode.", { status: 403 });
+    const o = orderByReference(reference, user);
+    return o ? work(o, now()) : fail("Choose one of your orders.", { field: "order" });
+  }, 380);
 }
 
-const isOrder = (value: Order | ActionResult<never>): value is Order => "orderID" in value;
+type Options = Array<{ value: string; label: string }>;
 
-/** The orders of the signed-in client that a tool can use, newest first. */
-export function ordersFor(statuses: string[], extra: (o: Order) => boolean = () => true): Array<{ value: string; label: string }> {
-  const session = db.session;
-  if (!session) return [];
+const word = (status: string) => statusLook(status).label;
+const done = (o: Order) => ok(`Order ${o.orderReference} is now ${word(o.orderStatus)}.`);
+
+/** The orders of the signed-in client in these statuses, newest first. */
+export function ordersIn(statuses: readonly string[], withStatus = false): Options {
   return db.orders
-    .filter((o) => o.clientUserID === session.userID && statuses.includes(o.orderStatus) && extra(o))
+    .filter((o) => o.clientUserID === db.session?.userID && statuses.includes(o.orderStatus))
     .sort((a, b) => b.createdTime - a.createdTime)
-    .map((o) => ({ value: o.orderReference, label: o.orderReference }));
+    .map((o) => ({ value: o.orderReference, label: withStatus ? `${o.orderReference}, ${word(o.orderStatus)}` : o.orderReference }));
 }
-
-const packageOf = (o: Order) => db.packages.find((p) => p.orderID === o.orderID) ?? null;
-const lastFailure = (o: Order) => db.attempts.filter((a) => a.orderID === o.orderID && a.outcome === "FAILED").sort((a, b) => a.startedTime - b.startedTime).at(-1) ?? null;
-
-export const packageIsBack = (o: Order) => {
-  const pkg = packageOf(o);
-  const failed = lastFailure(o);
-  return Boolean(pkg && failed && pkg.location === "WAREHOUSE" && pkg.returnedTime !== null && pkg.returnedTime >= (failed.endedTime ?? 0));
-};
 
 // ----- Warehouse and delivery ----------------------------------------------------------------------------
 
-export const MOVABLE = ["READY_FOR_PICKING", "PICKING", "READY_FOR_PICKUP", "READY_FOR_REDELIVERY", "SHIPPED", "OUT_FOR_DELIVERY"];
+export const MOVABLE = ["READY_FOR_PICKING", "PICKING", "READY_FOR_PICKUP", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERY_FAILED", "AWAITING_WAREHOUSE", "READY_FOR_REDELIVERY"];
 
 /** Moves an order one step on, as the Warehouse Worker and the Delivery Worker would. */
 export function moveOrderOn(reference: string): Promise<ActionResult> {
-  return request(() => {
-    const o = myOrder(reference);
-    if (!isOrder(o)) return o;
-    const time = now();
+  return tool(reference, (o, time) => {
+    const pkg = packageOf(db, o);
+    const driver = pkg?.heldBy ?? pkg?.assignedTo ?? DRIVER;
     switch (o.orderStatus) {
       case "READY_FOR_PICKING": {
-        const task = { pickingTaskID: nextID("pickingTask"), orderID: o.orderID, taskStatus: "IN_PROGRESS" as const, startedTime: time, packedTime: null };
-        db.pickingTasks.push(task);
-        db.pickingAssignments.push({ assignmentID: nextID("assignment"), pickingTaskID: task.pickingTaskID, workerUsername: PICKER, assignedTime: time, endedTime: null, assignedBy: null, reason: null });
+        const taskID = nextID("pickingTask");
+        db.pickingTasks.push({ pickingTaskID: taskID, orderID: o.orderID, taskStatus: "IN_PROGRESS", startedTime: time, packedTime: null });
+        db.pickingAssignments.push({ assignmentID: nextID("assignment"), pickingTaskID: taskID, workerUsername: PICKER, assignedTime: time, endedTime: null, assignedBy: null, reason: null });
         orderEvent(o, `Picking task assigned to ${PICKER}.`);
         orderEvent(o, "Picking started.");
         o.orderStatus = "PICKING";
         break;
       }
       case "PICKING": {
-        const task = db.pickingTasks.find((t) => t.orderID === o.orderID && t.taskStatus === "IN_PROGRESS");
         if (db.shortageCases.some((c) => c.orderID === o.orderID && (c.caseStatus === "OPEN" || c.caseStatus === "WAITING_RESTOCK"))) {
           return fail(`Order ${o.orderReference} waits for missing stock. It moves on when the Admin decides.`);
         }
+        const task = db.pickingTasks.find((t) => t.orderID === o.orderID && t.taskStatus === "IN_PROGRESS");
         if (task) {
-          task.taskStatus = "PACKED";
-          task.packedTime = time;
+          Object.assign(task, { taskStatus: "PACKED", packedTime: time });
+          for (const a of db.pickingAssignments) if (a.pickingTaskID === task.pickingTaskID) a.endedTime ??= time;
         }
-        db.orderItems.filter((i) => i.orderID === o.orderID).forEach((i) => (i.pickedQuantity = i.quantity));
+        itemsOf(db, o).forEach((i) => (i.pickedQuantity = i.quantity));
         orderEvent(o, "Packing confirmed.");
-        if (!packageOf(o)) {
-          const pkg: DeliveryPackage = {
-            packageID: nextID("package"),
-            packageCode: `PKG-${o.orderReference.slice(4)}`,
-            orderID: o.orderID,
-            location: "WAREHOUSE",
-            heldBy: null,
-            responsibleWorker: null,
-            lastReassignedTime: null,
-            lastReassignedBy: null,
-            returnedTime: null,
-            lastReminderTime: null,
-          };
-          db.packages.push(pkg);
-        }
-        o.orderStatus = "READY_FOR_PICKUP";
+        packOrder(db, o, time);
         break;
       }
       case "READY_FOR_PICKUP":
-      case "READY_FOR_REDELIVERY": {
-        const pkg = packageOf(o);
-        if (pkg) {
-          pkg.location = "DELIVERY";
-          pkg.heldBy = DRIVER;
-          pkg.responsibleWorker = pkg.responsibleWorker ?? DRIVER;
-        }
-        orderEvent(o, "Package event: Picked up.", DRIVER);
-        addNotice(o, "SHIPPED");
-        o.orderStatus = "SHIPPED";
+      case "READY_FOR_REDELIVERY":
+        collectPackage(db, pkg!, driver, time);
         break;
-      }
-      case "SHIPPED": {
-        db.attempts.push({ attemptID: nextID("attempt"), orderID: o.orderID, workerUsername: packageOf(o)?.heldBy ?? DRIVER, startedTime: time, endedTime: null, outcome: null, reason: null, note: null });
-        orderEvent(o, `Delivery attempt started by ${packageOf(o)?.heldBy ?? DRIVER}.`);
+      case "SHIPPED":
+        db.attempts.push({ attemptID: nextID("attempt"), orderID: o.orderID, workerUsername: driver, startedTime: time, endedTime: null, outcome: null, reason: null, note: null });
+        orderEvent(o, `Delivery attempt started by ${driver}.`);
         o.orderStatus = "OUT_FOR_DELIVERY";
         break;
-      }
-      case "OUT_FOR_DELIVERY": {
-        const attempt = db.attempts.find((a) => a.orderID === o.orderID && a.endedTime === null);
-        if (attempt) {
-          attempt.endedTime = time;
-          attempt.outcome = "DELIVERED";
-        }
-        const pkg = packageOf(o);
-        if (pkg) pkg.heldBy = null;
+      case "OUT_FOR_DELIVERY":
+        endAttempt(o, time, "DELIVERED");
+        pkg!.heldBy = null;
         orderEvent(o, "Delivery attempt ended: Delivered.");
         addNotice(o, "DELIVERED");
         o.orderStatus = "DELIVERED";
         break;
-      }
+      case "DELIVERY_FAILED":
+        handBack(db, o, driver, "test: handed back by the Client test tools", time);
+        break;
+      case "AWAITING_WAREHOUSE":
+        return checkPackage(o, time, "GOOD");
       default:
         return fail(`Order ${o.orderReference} cannot be moved on from here. Choose an order that is in progress.`, { field: "order" });
     }
-    return ok(`Order ${o.orderReference} is now ${plainStatus(o.orderStatus)}.`);
-  }, 380);
+    return done(o);
+  });
 }
 
-/** "READY_FOR_PICKUP" as "ready for pickup", for the middle of a sentence. */
-const plainStatus = (status: string) => status.split("_").join(" ").toLowerCase();
+function endAttempt(o: Order, time: number, outcome: "DELIVERED" | "FAILED", reason: string | null = null) {
+  const attempt = db.attempts.find((a) => a.orderID === o.orderID && a.endedTime === null);
+  if (attempt) Object.assign(attempt, { endedTime: time, outcome, reason, note: reason && "test note the client never sees" });
+}
+
+/** The Warehouse stops an order before it leaves: one item broke. */
+export const STOPPABLE = ["READY_FOR_PICKING", "PICKING", "READY_FOR_PICKUP", "READY_FOR_REDELIVERY"];
+
+export function stopPicking(reference: string): Promise<ActionResult> {
+  return tool(reference, (o, time) => {
+    if (!STOPPABLE.includes(o.orderStatus)) return fail(`The warehouse no longer has order ${o.orderReference}.`, { field: "order" });
+    cancelPicking(db, o, { reason: "ITEMS_DAMAGED", note: "test note the client never sees", units: [{ orderItemID: itemsOf(db, o)[0].orderItemID, units: 1 }] }, PICKER, time);
+    return done(o);
+  });
+}
 
 export const FAILURE_REASONS = ["Client not home", "Wrong address", "Client refused", "Unable to contact client", "Access code needed"];
 
 /** Records a failed delivery attempt with one of the standard reasons, as the Delivery Worker would. */
 export function failDelivery(reference: string, reason: string): Promise<ActionResult> {
-  return request(() => {
-    const o = myOrder(reference);
-    if (!isOrder(o)) return o;
+  return tool(reference, (o, time) => {
     if (o.orderStatus !== "OUT_FOR_DELIVERY") return fail(`Order ${o.orderReference} is not out for delivery.`, { field: "order" });
-    const attempt = db.attempts.find((a) => a.orderID === o.orderID && a.endedTime === null);
-    if (attempt) {
-      attempt.endedTime = now();
-      attempt.outcome = "FAILED";
-      attempt.reason = reason;
-      attempt.note = "test note the client never sees";
-    }
+    endAttempt(o, time, "FAILED", reason);
     orderEvent(o, `Delivery attempt ended: Failed. Reason: ${reason}.`);
     addNotice(o, "DELIVERY_FAILED", failureCode(reason));
     o.orderStatus = "DELIVERY_FAILED";
-    return ok(`The delivery of order ${o.orderReference} failed (${reason.toLowerCase()}). The package is on its way back to the warehouse.`);
-  }, 380);
+    return done(o);
+  });
 }
 
-/** Records that the package of a failed delivery is back at the warehouse, as the Warehouse Worker would. */
-export function returnPackage(reference: string): Promise<ActionResult> {
-  return request(() => {
-    const o = myOrder(reference);
-    if (!isOrder(o)) return o;
-    if (o.orderStatus !== "DELIVERY_FAILED" || packageIsBack(o)) return fail(`The package of order ${o.orderReference} is not on its way back.`, { field: "order" });
-    const pkg = packageOf(o);
-    const time = now();
-    orderEvent(o, "Package event: Return requested.", pkg?.heldBy ?? DRIVER);
-    orderEvent(o, "Package event: Return received.", PICKER);
-    if (pkg) {
-      pkg.location = "WAREHOUSE";
-      pkg.heldBy = null;
-      pkg.returnedTime = time;
-    }
-    return ok(`The package of order ${o.orderReference} is back at the warehouse. You can now choose redelivery or cancellation.`);
-  }, 380);
+// ----- after a failed delivery ------------------------------------------------------------------------------
+
+export const ON_THE_WAY_BACK = ["DELIVERY_FAILED", "AWAITING_WAREHOUSE"];
+
+/** The Delivery Worker hands the package back, and the Warehouse counts it. */
+export function bringPackageBack(reference: string, found: "GOOD" | "BROKEN"): Promise<ActionResult> {
+  return tool(reference, (o, time) => {
+    if (!ON_THE_WAY_BACK.includes(o.orderStatus)) return fail(`The package of order ${o.orderReference} is not on its way back.`, { field: "order" });
+    if (o.orderStatus === "DELIVERY_FAILED") handBack(db, o, packageOf(db, o)?.heldBy ?? DRIVER, "test: handed back by the Client test tools", time);
+    return checkPackage(o, time, found);
+  });
 }
 
-// ----- the Admin's decision on a client request ------------------------------------------------------------
+function checkPackage(o: Order, time: number, found: "GOOD" | "BROKEN"): ActionResult {
+  const row = db.warehouse.returns.find((r) => r.orderID === o.orderID && r.status === "AWAITING_WAREHOUSE");
+  if (!row) return fail(`The package of order ${o.orderReference} is not on its way back.`, { field: "order" });
+  const lines = itemsOf(db, o).map((i, index) => {
+    const broken = found === "BROKEN" && index === 0 ? 1 : 0;
+    return { orderItemID: i.orderItemID, good: i.quantity - broken, broken, missing: 0 };
+  });
+  checkReturn(db, row, lines, found === "BROKEN" ? "test note the client never sees" : null, PICKER, time);
+  return done(o);
+}
 
-/** Approves or rejects the client's pending request, as an Admin would on Delivery cases. */
-export function decideRequest(reference: string, decision: "APPROVE" | "REJECT", reason: string): Promise<ActionResult> {
-  return request(() => {
-    const o = myOrder(reference);
-    if (!isOrder(o)) return o;
-    const pending = db.instructions.find((i) => i.orderID === o.orderID && i.instructionStatus === "PENDING");
-    if (!pending) return fail(`Order ${o.orderReference} has no request that waits for review.`, { field: "order" });
-    if (decision === "REJECT" && reason.trim().length < 5) return fail("Type a reason of at least 5 characters.", { field: "reason" });
-    const time = now();
-    pending.decidedBy = ADMIN;
-    pending.decidedTime = time;
-    if (decision === "REJECT") {
-      pending.instructionStatus = "REJECTED";
-      pending.note = reason.trim();
-      orderEvent(o, `Client request rejected. Reason: ${reason.trim()}.`, ADMIN);
-      return ok(`The request for order ${o.orderReference} is rejected. The client can choose again.`);
+// ----- an Admin -----------------------------------------------------------------------------------------------
+
+/** Every status that the order does not have now. */
+export function otherStatuses(reference: string): Options {
+  const own = db.orders.find((o) => o.orderReference === reference)?.orderStatus;
+  return ORDER_STATUSES.filter((s) => s !== own).map((s) => ({ value: s, label: word(s) }));
+}
+
+/** An Admin sets an order to any status, at once or while the client pays with a test card. */
+export function setStatus(reference: string, status: string, when: "NOW" | "WHILE_I_PAY"): Promise<ActionResult> {
+  return tool(reference, (o) => {
+    if (o.orderStatus === status) return fail(`Order ${o.orderReference} is already ${word(status)}.`, { field: "status" });
+    const worker = status === "PICKING" ? PICKER : (packageOf(db, o)?.heldBy ?? DRIVER);
+    const change = () => setOrderStatus(db, o, status as OrderStatus, worker, ADMIN, "test: set by the Client test tools", now());
+    if (when === "WHILE_I_PAY") {
+      db.switches.beforeNextPayment = change;
+      return ok(`An Admin sets order ${o.orderReference} to ${word(status)} while you pay. Open its payment and pay with a test card.`);
     }
-    pending.instructionStatus = "APPROVED";
-    if (pending.instructionType === "REDELIVER") {
-      orderEvent(o, "Redelivery approved.", ADMIN);
-      o.orderStatus = "READY_FOR_REDELIVERY";
-      return ok(`Redelivery of order ${o.orderReference} is approved. Its delivery details are now locked for this attempt.`);
-    }
-    orderEvent(o, "Cancellation approved.", ADMIN);
-    o.orderStatus = "CANCELLED";
-    const paid = db.payments.find((p) => p.orderID === o.orderID && p.paymentStatus === "ACCEPTED");
-    if (paid) requestRefund(o, paid, ADMIN);
-    return ok(`Cancellation of order ${o.orderReference} is approved. A full refund is requested.`);
-  }, 380);
+    change();
+    return done(o);
+  });
 }
 
 // ----- payment and refunds ----------------------------------------------------------------------------------
 
 /** Lets the 24-hour payment deadline of an unpaid order pass, as the backend's expiry job would. */
 export function passDeadline(reference: string): Promise<ActionResult> {
-  return request(() => {
-    const o = myOrder(reference);
-    if (!isOrder(o)) return o;
+  return tool(reference, (o, time) => {
     if (o.orderStatus !== "AWAITING_PAYMENT") return fail(`Order ${o.orderReference} is not waiting for payment.`, { field: "order" });
-    o.paymentDeadline = now() - TIME.MINUTE;
+    o.paymentDeadline = time - TIME.MINUTE;
     expireOrder(o);
     return ok(`The payment deadline of order ${o.orderReference} has passed, so the order is cancelled.`);
-  }, 380);
+  });
 }
 
+const orderOfRefund = (orderID: number) => db.orders.find((o) => o.orderID === orderID && o.clientUserID === db.session?.userID);
+
 /** The refunds of the client that are not confirmed yet. */
-export function openRefunds(): Array<{ value: string; label: string }> {
-  const session = db.session;
-  if (!session) return [];
+export function openRefunds(): Options {
   return db.refunds
-    .filter((r) => r.refundStatus !== "REFUNDED" && db.orders.find((o) => o.orderID === r.orderID)?.clientUserID === session.userID)
+    .filter((r) => r.refundStatus !== "REFUNDED" && orderOfRefund(r.orderID))
     .sort((a, b) => b.createdTime - a.createdTime)
-    .map((r) => ({ value: String(r.refundID), label: `Refund ${r.refundID}, order ${db.orders.find((o) => o.orderID === r.orderID)?.orderReference}` }));
+    .map((r) => ({ value: String(r.refundID), label: `Refund ${r.refundID}, order ${orderOfRefund(r.orderID)!.orderReference}` }));
 }
 
 /** Confirms a refund as the payment provider would. */
 export function confirmRefund(refundID: string): Promise<ActionResult> {
   return request(() => {
     const refund = db.refunds.find((r) => String(r.refundID) === refundID);
-    const o = refund ? db.orders.find((x) => x.orderID === refund.orderID) : undefined;
-    if (!refund || !o || o.clientUserID !== db.session?.userID) return fail("Choose one of your refunds.", { field: "refund" });
+    const o = refund ? orderOfRefund(refund.orderID) : undefined;
+    if (!refund || !o) return fail("Choose one of your refunds.", { field: "refund" });
     if (refund.refundStatus === "REFUNDED") return fail("This refund is already confirmed.", { field: "refund" });
     refund.refundStatus = "REFUNDED";
     refund.completedTime = now();

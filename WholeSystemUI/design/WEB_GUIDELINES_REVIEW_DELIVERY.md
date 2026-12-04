@@ -77,3 +77,24 @@ all - low - order and package codes in running text carry no translate="no" (the
 0 high, 11 medium (all fixed), 15 low (1 fixed, 14 kept with their reason). After the fixes: `npm run build` passes;
 `tests/a11y_scan.py delivery` at 390 and 1440 px, `tests/flows_delivery.py` and `tests/screenshots.py delivery` are rerun in
 Step E (README, Delivery section, Last results).
+
+# Review of the changes of 2026-12-03 (done 2026-12-04)
+
+Rules fetched again on 2026-12-04 from the same address. Reviewed: the new and changed files of `src/delivery/` and the shared parts that
+changed with them (`CameraScanWindow`, `ScanBox`, `ChangedByAdmin`, `keepCodes`, `index.css`). The pages were also checked with order
+references as long as those of the live system (40 characters). **0 high, 6 medium, 6 low.** Every medium finding is fixed.
+
+```text
+src/delivery/pages/HistoryPage.tsx - medium - on a phone a live order reference covered the status of its row → the package number leads, the order breaks in small text
+src/delivery/components/NextStepCard.tsx - medium - a live order reference made the Overview 58 px too wide on a phone → "Open package 222"
+src/delivery/components/Dialogs.tsx, pages/RecordOutcomePage.tsx, shared/lib/keepCodes.tsx - medium - a long code could not break in titles and messages → fixed
+src/delivery/pages/ReturnsPage.tsx - medium - the visible words "Hand back to the warehouse" were not part of the button's name → fixed
+src/delivery/components/ActionBar.tsx - medium - the taller bar with a retry could cover the focused control → more scroll padding
+src/delivery/pages/CollectPage.tsx - medium - the answer to a typed code stood under the bar → fixed in Step C
+src/delivery/pages/CollectPage.tsx - low - the link "1 item" was 36 px wide on a touch screen → fixed: 40 px
+src/delivery/pages/CollectPage.tsx - low - the scan field takes focus when the page opens, with a mouse only → kept: a hardware scanner types into it
+src/delivery/components/Dialogs.tsx - low - a typed reason is lost when the window closes → kept: one short line, already filled in after a failed delivery
+src/delivery/pages/DeliveriesPage.tsx - low - a search for a name is not in the address → kept: privacy (MASTER 14)
+src/shared/components/ScanBox.tsx - low - the placeholder "e.g. 221" has no ellipsis → kept: MASTER 12.5
+all pages - low - headings in sentence case and the fixed date format → kept: MASTER 13.3 and 13.5
+```
