@@ -8,6 +8,7 @@ import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_RESERVAT
 import java.time.Instant;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +35,7 @@ public class AdminOrderCancellationTemporary implements AdminOrderCancellationPl
     // ===== SECTION 1: OTHER CLASSES THIS CLASS USES =====
 
     private final CheckoutPaymentRepository payments;
+    private final JdbcClient database;
     private final CustomerOrderRepository adminCancelOrderOrderRepository;
     private final OrderItemRepository adminCancelOrderOrderItemRepository;
     private final StockReservationRepository adminCancelOrderReservationRepository;
@@ -54,8 +56,9 @@ public class AdminOrderCancellationTemporary implements AdminOrderCancellationPl
             StockMovementRepository adminCancelOrderMovementRepository,
             PickingTaskRepository adminCancelOrderPickingTaskRepository,
             PickingAssignmentHistoryRepository adminCancelOrderAssignmentRepository,
-            CheckoutPaymentRepository payments) {
+            CheckoutPaymentRepository payments, JdbcClient database) {
         this.payments = payments;
+        this.database = database;
         this.adminCancelOrderOrderRepository = adminCancelOrderOrderRepository;
         this.adminCancelOrderOrderItemRepository = adminCancelOrderOrderItemRepository;
         this.adminCancelOrderReservationRepository = adminCancelOrderReservationRepository;
@@ -97,13 +100,41 @@ public class AdminOrderCancellationTemporary implements AdminOrderCancellationPl
                     "The order cannot be cancelled in its current state.");
         }
 
+        Instant adminCancelOrderTime = Instant.now();
+
+        // Close task work and settle package custody before touching payments or inventory.
+        PickingTask task = adminCancelOrderPickingTaskRepository.findByOrderIDForUpdate(orderID).orElse(null);
+        if (task != null) {
+            adminCancelOrderAssignmentRepository.findOpenAssignmentForChange(task.pickingTaskID)
+                    .ifPresent(assignment -> assignment.endedTime = adminCancelOrderTime);
+            task.taskStatus = SHARED_PICKING_TASK_STATUS_CANCELLED;
+        }
+        var parcel = database.sql("""
+                SELECT package_id, custody_status FROM delivery_package WHERE order_id = :order FOR UPDATE
+                """).param("order", orderID).query((row, index) -> new Parcel(row.getLong(1), row.getString(2))).optional();
+        boolean inWarehouse = parcel.isEmpty() || "WAREHOUSE".equals(parcel.orElseThrow().custody());
+        if (parcel.isPresent() && inWarehouse) {
+            long packageId = parcel.orElseThrow().id();
+            database.sql("""
+                    UPDATE delivery_return_receipt SET status = 'CLOSED', received_at = clock_timestamp(),
+                        received_by_user_id = :actor WHERE package_id = :package AND status = 'AWAITING_WAREHOUSE'
+                    """).param("package", packageId).param("actor", actorUserId, java.sql.Types.BIGINT).update();
+            database.sql("""
+                    UPDATE delivery_package SET assigned_delivery_user_id = NULL, assigned_at = NULL,
+                        assigned_by_user_id = NULL, current_handler_user_id = NULL, ready_since = NULL,
+                        delivery_hold_reason = NULL, emptied_at = COALESCE(emptied_at, clock_timestamp())
+                    WHERE package_id = :package
+                    """).param("package", packageId).update();
+        }
         payments.closePendingEntry(orderID);
         payments.markUnverifiedAcceptanceForReconciliation(orderID);
-        Instant adminCancelOrderTime = Instant.now();
         adminCancelOrderOrder.orderStatus = SharedOrderStatus.CANCELLED.name();
 
         // Keep the inventory lock order the same when two orders contain some of the same products.
         for (OrderItem adminCancelOrderItem : adminCancelOrderOrderItemRepository.findByOrderIDOrderByProductIDAsc(orderID)) {
+            if (inWarehouse) {
+                returnConsumed(orderID, actorUserId, parcel.map(Parcel::id).orElse(null), adminCancelOrderItem);
+            }
             for (StockReservation adminCancelOrderReservation : adminCancelOrderReservationRepository
                     .findByOrderItemIDAndStatusOrderByReservationIDAsc(
                             adminCancelOrderItem.orderItemID, SHARED_RESERVATION_STATUS_HELD)) {
@@ -135,13 +166,31 @@ public class AdminOrderCancellationTemporary implements AdminOrderCancellationPl
             }
         }
 
-        // Close the work without touching picking quantities or scan history.
-        PickingTask adminCancelOrderPickingTask = adminCancelOrderPickingTaskRepository.findByOrderIDForUpdate(orderID)
-                .orElse(null);
-        if (adminCancelOrderPickingTask != null) {
-            adminCancelOrderAssignmentRepository.findOpenAssignmentForChange(adminCancelOrderPickingTask.pickingTaskID)
-                    .ifPresent(adminCancelOrderAssignment -> adminCancelOrderAssignment.endedTime = adminCancelOrderTime);
-            adminCancelOrderPickingTask.taskStatus = SHARED_PICKING_TASK_STATUS_CANCELLED;
-        }
     }
+
+    private void returnConsumed(long orderId, Long actor, Long packageId, OrderItem item) {
+        var released = database.sql("""
+                UPDATE stock_reservation SET status = 'RELEASED', consumed_at = NULL,
+                    released_at = clock_timestamp()
+                WHERE order_item_id = :item AND status = 'CONSUMED' RETURNING quantity
+                """).param("item", item.orderItemID).query(Integer.class).list();
+        int quantity = released.stream().mapToInt(Integer::intValue).sum();
+        if (quantity == 0) {
+            return;
+        }
+        database.sql("""
+                WITH balance AS (
+                    UPDATE inventory SET physical_stock = physical_stock + :units, updated_at = clock_timestamp()
+                    WHERE product_id = :product RETURNING physical_stock
+                )
+                INSERT INTO stock_movement (order_id, package_id, product_id, actor_user_id, movement_type,
+                    quantity_delta, reserved_delta, units, physical_before, physical_after)
+                SELECT :order, :package, :product, :actor, 'PUT_BACK', :units, 0, :units,
+                    physical_stock - :units, physical_stock FROM balance
+                """).param("order", orderId).param("package", packageId, java.sql.Types.BIGINT)
+                .param("product", item.productID).param("actor", actor, java.sql.Types.BIGINT).param("units", quantity)
+                .update();
+    }
+
+    private record Parcel(long id, String custody) {}
 }

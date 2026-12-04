@@ -11,5 +11,6 @@ public record AdminViewOrderPaymentRow(
         Instant createdTime,
         Instant checkoutExpiryTime,
         Instant acceptedTime,
-        Instant endedTime) {
+        Instant endedTime,
+        String adminViewOrderPaymentRecordedByUsername) {
 }

@@ -48,7 +48,8 @@ class AdminOrderFlowCheckTest extends SharedFlowCheck {
     private static final List<String> ORDER_CSV_COLUMN_LIST = List.of(
             "orderID", "orderReference", "clientUserID", "adminSearchOrderClientUsername", "orderStatus",
             "createdTime", "paymentDeadline", "totalAmount", PAYMENT_STATUS_FIELD, REFUND_STATUS_FIELD,
-            "adminSearchOrderHasOpenCase");
+            "adminSearchOrderHasOpenCase", "packageID", "adminSearchOrderDeliveryWorkerUsername",
+            "adminSearchOrderIsWaitingForDeliveryWorker");
 
     private List<JsonNode> adminCheckSampleOrderRowList;
 
@@ -56,9 +57,9 @@ class AdminOrderFlowCheckTest extends SharedFlowCheck {
 
     // TEMPORARY TEST CODE - remove before integration
     // Stage 5 uses the sample order set and checks the first search result.
-    // What it does: Creates the ten fixture orders and finds them in newest-first API results.
+    // What it does: Creates the thirteen fixture orders and finds them in newest-first API results.
     // Input: A signed-in Admin and any orders created by earlier flow cases.
-    // Output: Ten fixture rows with separate order, payment and refund fields.
+    // Output: Thirteen fixture rows with separate order, payment and refund fields.
     @Test
     @DisplayName("S5-T01")
     void checkS5T01() {
@@ -68,15 +69,15 @@ class AdminOrderFlowCheckTest extends SharedFlowCheck {
         Set<String> checkS5T01ReferenceSet = new HashSet<>();
         SAMPLE_ORDER_REFERENCE.matcher(checkS5T01Message).results()
                 .forEach(checkS5T01Match -> assertTrue(checkS5T01ReferenceSet.add(checkS5T01Match.group())));
-        assertEquals(10, checkS5T01ReferenceSet.size());
+        assertEquals(13, checkS5T01ReferenceSet.size());
 
-        // Earlier stages leave rows behind, so find the ten referenced orders without assuming an empty list.
+        // Earlier stages leave rows behind, so find the referenced orders without assuming an empty list.
         List<JsonNode> checkS5T01RowList = adminReadOrderPages(checkS5T01Admin, "");
         adminCheckOrderSearchOrder(checkS5T01RowList);
         adminCheckSampleOrderRowList = checkS5T01RowList.stream()
                 .filter(checkS5T01Row -> checkS5T01ReferenceSet.contains(checkS5T01Row.path("orderReference").asText()))
                 .toList();
-        assertEquals(10, adminCheckSampleOrderRowList.size());
+        assertEquals(13, adminCheckSampleOrderRowList.size());
         for (SharedOrderStatus orderStatus : SharedOrderStatus.values()) {
             JsonNode checkS5T01Order = adminFindSampleOrder(orderStatus);
             assertTrue(checkS5T01Order.has(PAYMENT_STATUS_FIELD));
@@ -297,6 +298,16 @@ class AdminOrderFlowCheckTest extends SharedFlowCheck {
                 + "&adminSearchOrderOrderStatus=" + SharedOrderStatus.CANCELLED.name()), "orders");
         assertEquals(2, checkS5T08FilteredExport.size());
         assertEquals(orderReference, adminSplitCSVLine(checkS5T08FilteredExport.getLast()).get(1));
+        JsonNode readyOrder = adminFindSampleOrder(SharedOrderStatus.READY_FOR_PICKUP);
+        long packageID = readyOrder.path("packageID").asLong();
+        assertTrue(packageID > 0);
+        var packageMatches = adminReadOrderPages(checkS5T08Admin, "adminSearchOrderKeyword=" + packageID);
+        assertTrue(packageMatches.stream().anyMatch(row -> row.path("packageID").asLong() == packageID));
+        List<String> packageExport = adminReadOrderCSV(checkS5T08Admin.get(ORDERS + "/csv?adminSearchOrderKeyword="
+                + packageID + "&adminSearchOrderOrderStatus=READY_FOR_PICKUP"), "orders");
+        assertTrue(packageExport.stream().skip(1).map(this::adminSplitCSVLine).anyMatch(row ->
+                Long.toString(packageID).equals(row.get(11))
+                        && readyOrder.path("orderReference").asText().equals(row.get(1))));
         assertTrue(database.sql("""
                 SELECT EXISTS (SELECT 1 FROM audit_log
                     WHERE action = 'CSV_DOWNLOADED' AND target_type = 'SYSTEM' AND target_id = 'CSV_ORDERS'
@@ -359,7 +370,7 @@ class AdminOrderFlowCheckTest extends SharedFlowCheck {
 
     // TEMPORARY TEST CODE - remove before integration
     // Stage 5 checks page sizes and continuity after two more fixture sets.
-    // What it does: Adds twenty orders, reads every list page and checks sizes, count and unique IDs.
+    // What it does: Adds twenty-six orders and checks every list page for size, count and unique IDs.
     // Input: The first fixture set and the other orders created during the combined check.
     // Output: Ordered, non-overlapping pages with twenty rows on the first page.
     @Test
@@ -370,7 +381,7 @@ class AdminOrderFlowCheckTest extends SharedFlowCheck {
         checkS5T11Admin.tool("sample-order-set", null).expect(200);
         checkS5T11Admin.tool("sample-order-set", null).expect(200);
         List<JsonNode> checkS5T11RowList = adminReadOrderPages(checkS5T11Admin, "");
-        assertEquals(checkS5T11OriginalCount + 20, checkS5T11RowList.size());
+        assertEquals(checkS5T11OriginalCount + 26, checkS5T11RowList.size());
         assertEquals(checkS5T11RowList.size(),
                 checkS5T11RowList.stream().map(checkS5T11Row -> checkS5T11Row.path("orderID").asLong())
                         .distinct().count());

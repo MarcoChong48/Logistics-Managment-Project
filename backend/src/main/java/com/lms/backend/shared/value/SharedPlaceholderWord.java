@@ -16,6 +16,7 @@ public final class SharedPlaceholderWord {
     public static final String SHARED_PICKING_TASK_STATUS_PENDING = "PENDING";
     public static final String SHARED_PICKING_TASK_STATUS_IN_PROGRESS = "IN_PROGRESS";
     public static final String SHARED_PICKING_TASK_STATUS_PACKED = "PACKED";
+    public static final String SHARED_PICKING_TASK_STATUS_FAILED = "FAILED";
     public static final String SHARED_PICKUP_LIST_STATUS_OPEN = "OPEN";
     public static final String SHARED_PICKUP_LIST_STATUS_CLOSED = "CLOSED";
     public static final String SHARED_COLLECTION_OUTCOME_PENDING = "PENDING";
@@ -36,6 +37,7 @@ public final class SharedPlaceholderWord {
     public static final String SHARED_ATTEMPT_OUTCOME_IN_PROGRESS = "IN_PROGRESS";
     public static final String SHARED_ATTEMPT_OUTCOME_DELIVERED = "DELIVERED";
     public static final String SHARED_ATTEMPT_OUTCOME_FAILED = "FAILED";
+    public static final String SHARED_ATTEMPT_OUTCOME_STOPPED = "STOPPED";
     public static final String SHARED_FAILURE_REASON_CLIENT_NOT_HOME = "CLIENT_NOT_HOME";
     public static final String SHARED_FAILURE_REASON_WRONG_ADDRESS = "WRONG_ADDRESS";
     public static final String SHARED_FAILURE_REASON_CLIENT_REFUSED = "CLIENT_REFUSED";
@@ -50,6 +52,10 @@ public final class SharedPlaceholderWord {
 
     public static final String SHARED_PICKING_TASK_STATUS_CANCELLED = "CANCELLED";
     public static final String SHARED_MOVEMENT_TYPE_RESERVATION_RELEASED = "RESERVATION_RELEASED";
+    public static final String SHARED_MOVEMENT_TYPE_RESTOCK = "RESTOCK";
+    public static final String SHARED_MOVEMENT_TYPE_COUNT = "COUNT";
+    public static final String SHARED_MOVEMENT_TYPE_BROKEN = "BROKEN";
+    public static final String SHARED_MOVEMENT_TYPE_PUT_BACK = "PUT_BACK";
 
     // ===== SECTION 4: STAGE 7 WORDS =====
 

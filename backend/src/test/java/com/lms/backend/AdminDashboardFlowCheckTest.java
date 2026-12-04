@@ -68,13 +68,13 @@ class AdminDashboardFlowCheckTest extends SharedFlowCheck {
                 """), adminCheckDashboardFirstLoad.path("adminViewDashboardActiveOrderCount").asLong());
         JsonNode adminCheckDashboardHealth = adminDashboardFlowSession.get("/api/shared/health").expect(200).json();
         assertTrue(adminCheckDashboardHealth.path("sharedCheckSystemHealthDatabaseIsConnected").asBoolean());
-        assertEquals(27, adminCheckDashboardHealth.path("sharedCheckSystemHealthTableCount").asInt());
+        assertEquals(35, adminCheckDashboardHealth.path("sharedCheckSystemHealthTableCount").asInt());
         reportPartial("Refreshing from the page and seeing the last-loaded time and the four boxes in the browser.");
     }
 
     // What it does: Compares every order status line with the total at its linked list.
     // Input: One sample order per status, plus the earlier flow fixtures.
-    // Output: All ten count entries in order, with exact agreement with the filtered Orders API.
+    // Output: All thirteen count entries in order, with exact agreement with the filtered Orders API.
     @Test @Order(2) @DisplayName("S9-T02")
     void checkS9T02() {
         adminDashboardFlowSession.tool("sample-order-set", null).expect(200);
@@ -121,12 +121,12 @@ class AdminDashboardFlowCheckTest extends SharedFlowCheck {
         adminCheckDashboardListCount(adminCheckLinkedDashboard, "WaitingShortageCaseCount",
                 "/api/admin/shortage-cases?adminSearchShortageCaseCaseStatus=WAITING_RESTOCK",
                 "adminSearchShortageCase");
-        adminCheckDashboardListCount(adminCheckLinkedDashboard, "PendingClientInstructionCount",
-                "/api/admin/failed-delivery-cases?adminSearchFailedDeliveryCaseFilter=NEEDS_DECISION",
-                "adminSearchFailedDeliveryCase");
-        adminCheckDashboardListCount(adminCheckLinkedDashboard, "WaitingClientCaseCount",
-                "/api/admin/failed-delivery-cases?adminSearchFailedDeliveryCaseFilter=NO_CLIENT_REQUEST",
-                "adminSearchFailedDeliveryCase");
+        adminCheckDashboardListCount(adminCheckLinkedDashboard, "PickingFailedCount",
+                "/api/admin/orders?adminSearchOrderOrderStatus=PICKING_FAILED", "adminSearchOrder");
+        adminCheckDashboardListCount(adminCheckLinkedDashboard, "ReturnDamagedCount",
+                "/api/admin/orders?adminSearchOrderOrderStatus=RETURN_DAMAGED", "adminSearchOrder");
+        adminCheckDashboardListCount(adminCheckLinkedDashboard, "AwaitingWarehouseCount",
+                "/api/admin/orders?adminSearchOrderOrderStatus=AWAITING_WAREHOUSE", "adminSearchOrder");
         adminCheckDashboardListCount(adminCheckLinkedDashboard, "FlaggedDeliveryCaseCount",
                 "/api/admin/failed-delivery-cases?adminSearchFailedDeliveryCaseFilter=FLAGGED",
                 "adminSearchFailedDeliveryCase");
@@ -342,7 +342,7 @@ class AdminDashboardFlowCheckTest extends SharedFlowCheck {
                 SELECT tablename FROM pg_tables WHERE schemaname = 'public'
                 AND tablename NOT IN ('app_user', 'delivery_worker_profile')
                 """).query(String.class).list();
-        assertEquals(25, adminCheckCleanupTableList.size());
+        assertEquals(33, adminCheckCleanupTableList.size());
         for (String adminCheckCleanupTable : adminCheckCleanupTableList) {
             assertEquals(0, count("SELECT COUNT(*) FROM " + adminCheckCleanupTable), adminCheckCleanupTable);
         }
@@ -357,21 +357,19 @@ class AdminDashboardFlowCheckTest extends SharedFlowCheck {
     // ===== SECTION 4: MENU COUNTER FLOWS =====
 
     // What it does: Compares the menu to the dashboard on several page loads without writing an audit row.
-    // Input: Dashboard, Users and Logs pages, first after cleanup and then with all three work counts present.
+    // Input: Dashboard, Users and Logs pages, first after cleanup and then with three open work queues.
     // Output: The same counters with and without fixtures and no audit entry for reading them.
     @Test @Order(16) @DisplayName("S9-T16")
     void checkS9T16() {
         JsonNode adminCheckEmptyMenu = adminReadDashboardMenu();
-        for (String adminCheckMenuField : List.of("OpenShortageCaseCount", "PendingClientInstructionCount",
-                "UnresolvedRefundCount")) {
+        for (String adminCheckMenuField : List.of("OpenShortageCaseCount", "PickingFailedCount", "ReturnDamagedCount",
+                "WaitingForDeliveryWorkerCount", "UnresolvedRefundCount", "UnreadNotificationCount")) {
             assertEquals(0, adminCheckEmptyMenu.path(ADMIN_MENU_COUNTER_PREFIX + adminCheckMenuField).asLong());
         }
         adminCreateDashboardShortage();
         adminDashboardFlowSession.tool("failed-delivery-case", Map.of(
                 "adminTemporaryCreateFailedDeliveryCaseFailureCount", 2,
-                "adminTemporaryCreateFailedDeliveryCaseIsReturned", true,
-                "adminTemporaryCreateFailedDeliveryCaseDaysSinceReturn", 8,
-                "adminTemporaryCreateFailedDeliveryCaseClientRequest", "REDELIVER")).expect(200);
+                "adminTemporaryCreateFailedDeliveryCaseStage", "RETURN_DAMAGED")).expect(200);
         adminCreateDashboardRefund("REQUESTED");
 
         long adminCheckMenuAuditCount = count("SELECT COUNT(*) FROM audit_log");
@@ -380,7 +378,7 @@ class AdminDashboardFlowCheckTest extends SharedFlowCheck {
                 "/admin/admin-logs.html")) {
             adminDashboardFlowSession.get(adminCheckMenuPage).expect(200);
             JsonNode adminCheckMenu = adminReadDashboardMenu();
-            for (String adminCheckMenuField : List.of("OpenShortageCaseCount", "PendingClientInstructionCount",
+            for (String adminCheckMenuField : List.of("OpenShortageCaseCount", "ReturnDamagedCount",
                     "UnresolvedRefundCount")) {
                 assertEquals(adminCheckMenuDashboard.path(ADMIN_DASHBOARD_PREFIX + adminCheckMenuField),
                         adminCheckMenu.path(ADMIN_MENU_COUNTER_PREFIX + adminCheckMenuField));
@@ -419,10 +417,10 @@ class AdminDashboardFlowCheckTest extends SharedFlowCheck {
 
     // What it does: Verifies the bootstrap super admin after the full flow run on the newly created database.
     // Input: The same flow database initialized by Stage 0 and signed in to in Stage 1.
-    // Output: The 27 tables and a functioning super-admin account.
+    // Output: The 35 tables and a functioning super-admin account.
     @Test @Order(19) @DisplayName("S9-T15")
     void checkS9T15() {
-        assertEquals(27, count("SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'public'"));
+        assertEquals(35, count("SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'public'"));
         JsonNode adminCheckFinalAdmin = admin().get(USERS + "?adminSearchUserKeyword=" + bootstrapUsername)
                 .expect(200).json().path("adminSearchUserRowList");
         assertTrue(StreamSupport.stream(adminCheckFinalAdmin.spliterator(), false)

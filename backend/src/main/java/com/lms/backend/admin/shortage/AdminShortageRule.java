@@ -28,6 +28,7 @@ public final class AdminShortageRule {
         // In-transit and final orders cannot be cancelled in the shortage workflow.
         if (SharedOrderStatus.SHIPPED.name().equals(orderStatus)
                 || SharedOrderStatus.OUT_FOR_DELIVERY.name().equals(orderStatus)
+                || SharedOrderStatus.AWAITING_WAREHOUSE.name().equals(orderStatus)
                 || SharedOrderStatus.DELIVERED.name().equals(orderStatus)
                 || SharedOrderStatus.CANCELLED.name().equals(orderStatus)) {
             return false;

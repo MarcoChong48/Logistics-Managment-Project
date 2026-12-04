@@ -32,4 +32,16 @@ public class PickingTask {
 
     @Column(name = "confirm_packing_time")
     public Instant confirmPackingTime;
+
+    @Column(name = "failed_at")
+    public Instant failedTime;
+
+    @Column(name = "failed_by_user_id")
+    public Long failedByUserID;
+
+    @Column(name = "failure_reason", length = 40)
+    public String failureReason;
+
+    @Column(name = "failure_note", length = 600)
+    public String failureNote;
 }

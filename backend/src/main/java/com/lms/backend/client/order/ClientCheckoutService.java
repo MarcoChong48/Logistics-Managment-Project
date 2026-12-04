@@ -111,7 +111,7 @@ public class ClientCheckoutService {
         settlementTransaction.executeWithoutResult(transaction -> applyVerifiedResult(checkoutId, verified));
     }
 
-    private void applyVerifiedResult(long checkoutId, VerifiedCheckout verified) {
+    void applyVerifiedResult(long checkoutId, VerifiedCheckout verified) {
         long orderId = payments.findOrderId(checkoutId).orElseThrow();
         CustomerOrder order = orders.findOrderForPaymentChange(orderId).orElseThrow();
         payments.markUnverifiedAcceptanceForReconciliation(orderId);
@@ -153,7 +153,7 @@ public class ClientCheckoutService {
             return;
         }
 
-        boolean validAttempt = attempt.isPending() && captured.compareTo(attempt.amountHkd()) == 0
+        boolean validAttempt = attempt.isPending() && !attempt.entryClosed() && captured.compareTo(attempt.amountHkd()) == 0
                 && captured.compareTo(order.totalAmount) == 0
                 && !payments.hasAcceptedOrUnresolvedPayment(order.orderID) && !orderRows.hasFulfillmentStarted(order.orderID)
                 && orderRows.checkoutHoldsAllItems(order.orderID, attempt.paymentId());
@@ -187,6 +187,6 @@ public class ClientCheckoutService {
 
     private ClientCheckoutResponse response(CustomerOrder order, Attempt attempt) {
         return new ClientCheckoutResponse(attempt.paymentId(), order.orderReference, attempt.amountHkd(),
-                attempt.entryDeadline(), false, null);
+                attempt.entryDeadline(), false, null, null);
     }
 }

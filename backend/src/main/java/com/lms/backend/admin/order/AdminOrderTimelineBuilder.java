@@ -44,7 +44,8 @@ public final class AdminOrderTimelineBuilder {
             List<AdminViewOrderDeliveryAttemptRow> adminBuildOrderTimelineAttemptList,
             List<AdminViewOrderClientInstructionRow> adminBuildOrderTimelineInstructionList,
             List<Object[]> adminBuildOrderTimelineShortageList,
-            List<Object[]> adminBuildOrderTimelineDeliveryAssignmentList) {
+            List<Object[]> adminBuildOrderTimelineDeliveryAssignmentList,
+            List<AdminViewOrderTimelineRow> adminStatusTimeline) {
         List<AdminViewOrderTimelineRow> adminBuildOrderTimelineRowList = new ArrayList<>();
 
         // Delivery details contribute their version and saved time only.
@@ -63,6 +64,7 @@ public final class AdminOrderTimelineBuilder {
                 adminBuildOrderTimelineAttemptList);
         adminAddOrderTimelineCases(adminBuildOrderTimelineRowList, adminBuildOrderTimelineInstructionList,
                 adminBuildOrderTimelineShortageList, adminBuildOrderTimelineDeliveryAssignmentList);
+        adminBuildOrderTimelineRowList.addAll(adminStatusTimeline);
 
         // Stable ordering preserves the order of related milestones saved at the same instant.
         adminBuildOrderTimelineRowList.sort(
@@ -82,6 +84,13 @@ public final class AdminOrderTimelineBuilder {
             List<AdminViewOrderPaymentRow> adminAddOrderTimelineFinancePaymentList,
             List<AdminViewOrderRefundRow> adminAddOrderTimelineFinanceRefundList) {
         for (AdminViewOrderPaymentRow adminAddOrderTimelineFinancePayment : adminAddOrderTimelineFinancePaymentList) {
+            String recorder = adminAddOrderTimelineFinancePayment.adminViewOrderPaymentRecordedByUsername();
+            if (recorder != null) {
+                adminAddOrderTimelineEntry(adminAddOrderTimelineFinanceRowList,
+                        adminAddOrderTimelineFinancePayment.createdTime(), "PAYMENT_ACCEPTED",
+                        "Paid: recorded by an Admin.", recorder);
+                continue;
+            }
             adminAddOrderTimelineEntry(adminAddOrderTimelineFinanceRowList,
                     adminAddOrderTimelineFinancePayment.createdTime(),
                     "PAYMENT_STARTED", String.format(Locale.ROOT, "Checkout started (HKD %,.2f).",
@@ -233,6 +242,17 @@ public final class AdminOrderTimelineBuilder {
                     (DeliveryAssignmentHistory) adminAddOrderTimelineCasesAssignmentValues[0];
             String adminAddOrderTimelineCasesPreviousWorker = adminAddOrderTimelineCasesAssignmentValues[1] == null
                     ? "no worker" : (String) adminAddOrderTimelineCasesAssignmentValues[1];
+            String worker = (String) adminAddOrderTimelineCasesAssignmentValues[2];
+            String kind = adminAddOrderTimelineCasesAssignment.assignmentKind;
+            if ("ASSIGNED".equals(kind) || "CHANGED_AT_WAREHOUSE".equals(kind)) {
+                boolean automatic = "ASSIGNED".equals(kind);
+                adminAddOrderTimelineEntry(adminAddOrderTimelineCasesRowList, adminAddOrderTimelineCasesAssignment.assignedTime,
+                        automatic ? "PACKAGE_ASSIGNED" : "DELIVERY_WORKER_CHANGED",
+                        automatic ? "Package assigned to " + worker + "."
+                                : "Delivery Worker changed from " + adminAddOrderTimelineCasesPreviousWorker + " to " + worker + ".",
+                        (String) adminAddOrderTimelineCasesAssignmentValues[3]);
+                continue;
+            }
             adminAddOrderTimelineEntry(adminAddOrderTimelineCasesRowList,
                     adminAddOrderTimelineCasesAssignment.assignedTime,
                     "DELIVERY_REASSIGNED",

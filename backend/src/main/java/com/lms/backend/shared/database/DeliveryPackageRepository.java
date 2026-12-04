@@ -15,11 +15,11 @@ public interface DeliveryPackageRepository extends JpaRepository<DeliveryPackage
     // ===== SECTION 1: DATABASE ACCESS =====
 
     /**
-     * What it does: Reads packages held by the selected worker outside the supplied custody status.
-     * Input: The handler's user ID and the excluded custody status.
+     * What it does: Reads packages held by the selected worker in the supplied custody status.
+     * Input: The handler's user ID and the custody status.
      * Output: The matching package rows.
      */
-    List<DeliveryPackage> findByCurrentHandlerUserIDAndCustodyStatusNot(
+    List<DeliveryPackage> findByCurrentHandlerUserIDAndCustodyStatus(
             Long currentHandlerUserID, String custodyStatus);
 
     /**
@@ -28,9 +28,10 @@ public interface DeliveryPackageRepository extends JpaRepository<DeliveryPackage
      * Output: One package and its handler, or an empty result.
      */
     @Query("""
-            SELECT deliveryPackage, handler.username
+            SELECT deliveryPackage, handler.username, assignedWorker.username
             FROM DeliveryPackage deliveryPackage
             LEFT JOIN AppUser handler ON handler.userID = deliveryPackage.currentHandlerUserID
+            LEFT JOIN AppUser assignedWorker ON assignedWorker.userID = deliveryPackage.assignedDeliveryUserID
             WHERE deliveryPackage.orderID = :orderID
             """)
     List<Object[]> adminViewOrderPackage(Long orderID);

@@ -27,17 +27,32 @@ public class ClientNotificationWriter {
                         """);
     }
 
-    public Result shipped(long orderId, long pickupListId) {
-        return publish(ClientNotificationType.SHIPPED, SharedOrderStatus.SHIPPED, orderId, pickupListId, pickupListId,
-                """
-                        SELECT o.client_user_id, NULL AS failure_reason FROM customer_order o
-                        JOIN delivery_package p USING (order_id)
-                        JOIN pickup_list_item i USING (package_id)
-                        WHERE o.order_id = :orderId AND o.order_status = :status AND i.pickup_list_id = :evidenceId
-                            AND i.collection_outcome = 'COLLECTED' AND i.collected_at IS NOT NULL
-                            AND EXISTS (SELECT 1 FROM package_custody_event e WHERE e.package_id = p.package_id
-                                AND e.pickup_list_id = i.pickup_list_id AND e.event_type = 'PICKED_UP')
-                        """);
+    public Result shipped(long orderId, long custodyEventId) {
+        return custody(ClientNotificationType.SHIPPED, SharedOrderStatus.SHIPPED, orderId, custodyEventId, "PICKED_UP");
+    }
+
+    public Result readyForRedelivery(long orderId, long custodyEventId) {
+        return custody(ClientNotificationType.READY_FOR_REDELIVERY, SharedOrderStatus.READY_FOR_REDELIVERY,
+                orderId, custodyEventId, "RETURN_RECEIVED");
+    }
+
+    public void statusChanged(long orderId, ClientNotificationType type) {
+        database.sql("""
+                INSERT INTO notification (recipient_user_id, order_id, type, message)
+                SELECT client_user_id, order_id, :type, :message FROM customer_order WHERE order_id = :orderId
+                """).param("type", type.name()).param("message", type.safeMessage(null)).param("orderId", orderId).update();
+    }
+
+    private Result custody(ClientNotificationType type, SharedOrderStatus status, long orderId,
+            long custodyEventId, String eventType) {
+        return publish(type, orderId, custodyEventId, database.sql("""
+                SELECT o.client_user_id, NULL AS failure_reason FROM customer_order o
+                JOIN delivery_package p USING (order_id)
+                JOIN package_custody_event e USING (package_id)
+                WHERE o.order_id = :orderId AND o.order_status = :status
+                    AND e.custody_event_id = :event AND e.event_type = :eventType
+                """).param("orderId", orderId).param("status", status.name()).param("event", custodyEventId)
+                .param("eventType", eventType));
     }
 
     public Result deliveryFailed(long orderId, long attemptId) {

@@ -205,7 +205,7 @@ public class AdminTemporaryTestToolController {
     // ===== SECTION 14: POST /api/admin/temporary-test/sample-order-set =====
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 5 needs examples of all ten order statuses.
+    // Stage 5 needs examples of every order status.
     /**
      * What it does: Creates a set of sample orders through the test service.
      * Input: None.
@@ -261,11 +261,11 @@ public class AdminTemporaryTestToolController {
     // ===== SECTION 18: POST /api/admin/temporary-test/failed-delivery-case =====
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 7 exercises age, reminders, request decisions and refusal before confirmed return.
+    // Stage 7 uses failed delivery case fixtures for each stage.
     /**
      * What it does: Sends a failed delivery fixture request to the test service.
-     * Input: Failure count, whether it returned, return age in days and desired request type.
-     * Output: Order reference and request number if created, or an input error.
+     * Input: Failure count and delivery case stage.
+     * Output: Order reference or an input error.
      */
     @PostMapping("/api/admin/temporary-test/failed-delivery-case")
     public SharedMessageResponse adminTemporaryCreateFailedDeliveryCase(

@@ -5,5 +5,6 @@ public record AdminViewDeliveryWorkerWorkloadRow(
         Long userID,
         String username,
         long adminViewDeliveryWorkerWorkloadHeldPackageCount,
-        long adminViewDeliveryWorkerWorkloadResponsiblePackageCount) {
+        long adminViewDeliveryWorkerWorkloadResponsiblePackageCount,
+        long adminViewDeliveryWorkerWorkloadWaitingPackageCount) {
 }

@@ -23,11 +23,11 @@ class AdminDashboardRuleCheckTest {
     }
 
     // What it does: Adds the queues that make up the open cases total.
-    // Input: Open shortages, pending client requests and unresolved refunds.
+    // Input: Open shortages, failed picking, damaged returns, packages waiting for a worker and unresolved refunds.
     // Output: Their sum, including zero when all queues are empty.
     @Test
     void adminCheckDashboardOpenCaseTotal() {
-        assertEquals(29, adminCountOpenCaseTotal(12, 8, 9));
-        assertEquals(0, adminCountOpenCaseTotal(0, 0, 0));
+        assertEquals(34, adminCountOpenCaseTotal(12, 8, 2, 3, 9));
+        assertEquals(0, adminCountOpenCaseTotal(0, 0, 0, 0, 0));
     }
 }

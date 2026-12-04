@@ -30,7 +30,8 @@ public class CheckoutPaymentRepository {
     // All payment and refund writers take the parent order lock first.
     public List<Attempt> findPending(long orderId) {
         return database.sql("""
-                SELECT * FROM payment WHERE order_id = :order AND payment_status = :pending AND accepted_at IS NULL
+                SELECT * FROM payment WHERE order_id = :order AND payment_status = :pending
+                    AND accepted_at IS NULL AND ended_at IS NULL
                 """).param("order", orderId).param("pending", SHARED_PAYMENT_STATUS_PENDING)
                 .query(CheckoutPaymentRepository::readAttempt).list();
     }
@@ -49,8 +50,9 @@ public class CheckoutPaymentRepository {
     // Apparent acceptance blocks new checkout and expiry while the provider or an operator reconciles it.
     public boolean hasAcceptedOrUnresolvedPayment(long orderId) {
         return database.sql("""
-                SELECT EXISTS (SELECT 1 FROM payment WHERE order_id = :order
-                    AND (accepted_at IS NOT NULL OR payment_status IN (:accepted, :reconciliation)))
+                SELECT EXISTS (SELECT 1 FROM payment p WHERE p.order_id = :order
+                    AND (p.accepted_at IS NOT NULL OR p.payment_status IN (:accepted, :reconciliation))
+                    AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.payment_id = p.payment_id))
                 """).param("order", orderId).param("accepted", SHARED_PAYMENT_STATUS_ACCEPTED)
                 .param("reconciliation", SHARED_PAYMENT_STATUS_RECONCILIATION_REQUIRED).query(Boolean.class).single();
     }
@@ -73,8 +75,8 @@ public class CheckoutPaymentRepository {
                 .query(CheckoutPaymentRepository::readAttempt).single();
     }
 
-    public void closePendingEntry(long orderId) {
-        database.sql("""
+    public int closePendingEntry(long orderId) {
+        return database.sql("""
                 UPDATE payment SET ended_at = GREATEST(created_at, statement_timestamp())
                 WHERE order_id = :order AND payment_status = :pending AND ended_at IS NULL AND accepted_at IS NULL
                 """).param("order", orderId).param("pending", SHARED_PAYMENT_STATUS_PENDING).update();

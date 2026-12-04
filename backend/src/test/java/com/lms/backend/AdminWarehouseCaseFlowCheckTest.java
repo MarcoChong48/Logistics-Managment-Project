@@ -902,6 +902,18 @@ class AdminWarehouseCaseFlowCheckTest extends SharedFlowCheck {
                 .expect(200).json();
     }
 
+    @Test
+    void refusesRestockWaitAfterPickingFailureOrReturnDamage() {
+        Session session = admin();
+        for (String status : List.of("PICKING_FAILED", "RETURN_DAMAGED")) {
+            JsonNode shortage = adminCreateFlowShortage(session, "PICKING");
+            database.sql("UPDATE customer_order SET order_status = :status WHERE order_id = :id")
+                    .param("status", status).param("id", shortage.path("orderID").asLong()).update();
+            adminWaitForFlowShortage(session, shortage).expect(409).code("ADMIN_ORDER_STATE_CONFLICT");
+            adminCancelFlowShortage(session, shortage, true).expect(200);
+        }
+    }
+
     // TEMPORARY TEST CODE - remove before integration
     // Stage 6 uses the shortage row's public order reference in its assertions.
     // What it does: Reads the order reference from the shortage queue DTO.

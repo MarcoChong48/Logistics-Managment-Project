@@ -4,6 +4,7 @@ package com.lms.backend;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -11,6 +12,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -34,9 +36,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.tomcat.TomcatWebServer;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -51,7 +51,8 @@ class SharedSetupFlowCheckTest extends SharedFlowCheck {
     // Input: The test property registry and the check service's PostgreSQL settings.
     // Output: A fresh Stage 0 schema or a setup failure.
     @DynamicPropertySource
-    static void sharedPrepareFlowDatabase(DynamicPropertyRegistry sharedPrepareFlowDatabaseRegistry) throws SQLException {
+    static void sharedPrepareFlowDatabase(DynamicPropertyRegistry sharedPrepareFlowDatabaseRegistry)
+            throws SQLException, IOException {
         // Require the exact Compose endpoint before issuing any database-creation command.
         String sharedPrepareFlowDatabaseAddress = System.getenv("SPRING_DATASOURCE_URL");
         if (!"jdbc:postgresql://db:5432/lms_flow_check".equals(sharedPrepareFlowDatabaseAddress)) {
@@ -71,10 +72,14 @@ class SharedSetupFlowCheckTest extends SharedFlowCheck {
         }
         // Apply the same initialization scripts as Compose in the same order.
         try (var sharedPrepareFlowDatabaseConnection = DriverManager.getConnection(
-                sharedPrepareFlowDatabaseAddress, sharedPrepareFlowDatabaseUser, sharedPrepareFlowDatabasePassword)) {
-            for (String sharedPrepareFlowDatabaseScript : new String[] {"01_create_tables.sql", "03_admin_changes.sql"}) {
-                ScriptUtils.executeSqlScript(sharedPrepareFlowDatabaseConnection,
-                        new FileSystemResource(Path.of("/flow-schema", sharedPrepareFlowDatabaseScript)));
+                sharedPrepareFlowDatabaseAddress, sharedPrepareFlowDatabaseUser, sharedPrepareFlowDatabasePassword);
+                var sharedPrepareFlowDatabaseStatement = sharedPrepareFlowDatabaseConnection.createStatement()) {
+            for (String sharedPrepareFlowDatabaseScript : new String[] {
+                    "01_create_tables.sql", "03_admin_changes.sql", "04_client_order_idempotency.sql",
+                    "06_client_notification_event_key.sql", "07_delivery_changes.sql", "08_warehouse_picking_commands.sql",
+                    "09_whole_system_changes.sql"}) {
+                // PostgreSQL requires the original newlines between adjacent SQL string literals.
+                sharedPrepareFlowDatabaseStatement.execute(Files.readString(Path.of("/flow-schema", sharedPrepareFlowDatabaseScript)));
             }
         }
         sharedPrepareFlowDatabaseRegistry.add("spring.datasource.url", () -> sharedPrepareFlowDatabaseAddress);
@@ -89,7 +94,7 @@ class SharedSetupFlowCheckTest extends SharedFlowCheck {
     // Input: The newly initialized flow database. Output: Assertions about its public schema.
     @Test @DisplayName("S0-T02")
     void checkS0T02() {
-        assertEquals(27L, count("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"));
+        assertEquals(35L, count("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"));
         assertEquals(2L, count("""
                 SELECT count(*) FROM pg_tables
                 WHERE schemaname = 'public' AND tablename IN ('shortage_case','delivery_assignment_history')
@@ -132,7 +137,7 @@ class SharedSetupFlowCheckTest extends SharedFlowCheck {
         JsonNode sharedCheckHealth = browser().get("/api/shared/health").expect(200).json();
         assertEquals(4, sharedCheckHealth.size());
         assertTrue(sharedCheckHealth.path("sharedCheckSystemHealthDatabaseIsConnected").asBoolean());
-        assertEquals(27, sharedCheckHealth.path("sharedCheckSystemHealthTableCount").asInt());
+        assertEquals(35, sharedCheckHealth.path("sharedCheckSystemHealthTableCount").asInt());
         assertTrue(sharedCheckHealth.path("sharedCheckSystemHealthTestModeIsEnabled").asBoolean());
         assertDoesNotThrow(() -> Instant.parse(sharedCheckHealth.path("sharedCheckSystemHealthServerTime").asText()));
     }

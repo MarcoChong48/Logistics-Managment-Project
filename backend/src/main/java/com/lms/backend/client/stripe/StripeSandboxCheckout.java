@@ -71,7 +71,7 @@ public class StripeSandboxCheckout {
             String url = usableUrl(session, StripeSandboxGateway.minorUnits(local.amountHkd()));
             if (url != null && Boolean.TRUE.equals(transaction.execute(status -> entryOpen(id)))) {
                 return new ClientCheckoutResponse(id, local.orderReference(), local.amountHkd(),
-                        local.checkoutExpiresAt(), true, url);
+                        local.checkoutExpiresAt(), true, url, "STRIPE");
             }
         } catch (StripeException | IllegalStateException failure) {
             LOG.warn("Stripe sandbox checkout {} requires reconciliation ({})", id, failure.getClass().getSimpleName());

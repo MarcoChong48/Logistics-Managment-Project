@@ -7,5 +7,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 public record ClientCheckoutResponse(long checkoutId, String orderReference, BigDecimal amountHkd,
         Instant checkoutExpiresAt, boolean providerCheckoutAvailable,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String checkoutUrl) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String checkoutUrl,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String checkoutProvider) {
 }

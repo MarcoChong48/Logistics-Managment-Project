@@ -1,0 +1,35 @@
+name: lms-changes-preview
+
+services:
+  db:
+    environment:
+      POSTGRES_DB: lms_changes_preview
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lms -d lms_changes_preview"]
+
+  delivery-migrate:
+    environment:
+      PGDATABASE: lms_changes_preview
+
+  backend:
+    ports: !override
+      - "127.0.0.1:${LMS_CHANGES_PREVIEW_PORT:-18097}:8081"
+    environment:
+      SERVER_SERVLET_SESSION_COOKIE_NAME: LMS_CHANGES_PREVIEW_SESSION
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/lms_changes_preview
+      SPRING_PROFILES_ACTIVE: delivery-full,admintest
+      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/lms-role-preview/,file:/lms-admin-preview/,classpath:/static/
+      LMS_BOOTSTRAP_ADMIN_RESET_ON_START: "false"
+      LMS_CLIENT_PREVIEW_ENABLED: "true"
+      LMS_WAREHOUSE_PREVIEW_ENABLED: "true"
+      LMS_DELIVERY_PREVIEW_ENABLED: "true"
+      LMS_CLIENT_STRIPE_ENABLED: "false"
+      LMS_CLIENT_TEST_PAYMENTS_ENABLED: "true"
+    volumes:
+      - ./WholeSystemUI/.spring-preview:/lms-role-preview:ro
+      - ./frontend/.spring-preview:/lms-admin-preview:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8081/api/shared/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20

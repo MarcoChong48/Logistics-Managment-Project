@@ -21,6 +21,8 @@ import java.util.Objects;
 import java.util.Set;
 
 import com.lms.backend.delivery.support.DeliveryCommands;
+import com.lms.backend.shared.fulfillment.ChangedOrderGuard;
+import com.lms.backend.shared.notification.ClientNotificationWriter;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -40,30 +42,37 @@ class DeliveryAttemptService {
     private final DeliveryCommands commands;
     private final DeliveryProofStore proofStore;
     private final DeliveryRetentionStatus retention;
+    private final ChangedOrderGuard changed;
+    private final ClientNotificationWriter clientNotices;
 
     DeliveryAttemptService(JdbcClient db, DeliveryCommands commands, DeliveryProofStore proofStore,
-                           DeliveryRetentionStatus retention) {
+                           DeliveryRetentionStatus retention, ChangedOrderGuard changed, ClientNotificationWriter clientNotices) {
         this.db = db;
         this.commands = commands;
         this.proofStore = proofStore;
         this.retention = retention;
+        this.changed = changed;
+        this.clientNotices = clientNotices;
     }
 
     Map<String, Object> start(long actor, long packageId, Map<String, Object> body) {
         return commands.run(actor, "START", Long.toString(packageId), body, () -> {
             var parcel = heldPackage(actor, packageId);
             if (!"SHIPPED".equals(parcel.status())) {
+                changed.check(parcel.orderId(), "DELIVERY");
                 throw conflict("Collect this package before starting delivery.");
             }
-            var pickup = currentPickup(actor, packageId);
+            var pickup = currentPickup(actor, packageId, parcel.orderId());
             if (activeAttempt(packageId).isPresent()) {
+                changed.check(parcel.orderId(), "DELIVERY");
                 throw conflict("A delivery attempt is already active.");
             }
             long detailId = frozenDetail(parcel, packageId);
             long attempt = db.sql("""
                     INSERT INTO delivery_attempt
-                        (package_id, delivery_detail_id, delivery_worker_user_id, pickup_custody_event_id, delivery_managed)
-                    VALUES (:parcel, :detail, :actor, :pickup, true)
+                        (package_id, delivery_detail_id, delivery_worker_user_id, pickup_custody_event_id, delivery_managed,
+                         start_time)
+                    VALUES (:parcel, :detail, :actor, :pickup, true, clock_timestamp())
                     RETURNING delivery_attempt_id
                     """)
                     .param("parcel", packageId).param("detail", detailId).param("actor", actor)
@@ -77,7 +86,7 @@ class DeliveryAttemptService {
     Map<String, Object> outcome(long actor, long packageId, Map<String, Object> body) {
         return commands.run(actor, "OUTCOME", Long.toString(packageId), body, () -> {
             var parcel = heldPackage(actor, packageId);
-            var pickup = currentPickup(actor, packageId);
+            var pickup = currentPickup(actor, packageId, parcel.orderId());
             var attempt = checkedAttempt(actor, parcel, packageId, pickup);
             String choice = required(body, "outcome", 30);
             String message;
@@ -93,11 +102,12 @@ class DeliveryAttemptService {
                             """).param("parcel", packageId).update();
                     db.sql("""
                             INSERT INTO package_custody_event
-                                (package_id, event_type, actor_user_id, pickup_list_id)
-                            VALUES (:parcel, 'DELIVERED', :actor, :list)
+                                (package_id, event_type, actor_user_id, pickup_list_id, event_time)
+                            VALUES (:parcel, 'DELIVERED', :actor, :list, clock_timestamp())
                             """).param("parcel", packageId).param("actor", actor)
                             .param("list", pickup.listId(), Types.BIGINT).update();
-                    notifyUsers(actor, parcel, "DELIVERED", "Delivery completed.");
+                    notifyWorker(actor, parcel.orderId(), "DELIVERED", "Delivery completed.");
+                    clientNotices.delivered(parcel.orderId(), attempt.id());
                     message = "Delivery completed with saved proof.";
                 }
                 case "FAILED" -> {
@@ -107,8 +117,9 @@ class DeliveryAttemptService {
                     if ("OTHER".equals(reason) && note.isBlank()) throw bad("Add a note for Other.");
                     closeAttempt(attempt.id(), choice, reason, note.isBlank() ? null : note);
                     setOrderStatus(parcel.orderId(), "DELIVERY_FAILED");
-                    notifyUsers(actor, parcel, "DELIVERY_FAILED", "Delivery failed: " + reason + ".");
-                    message = "Failed attempt saved. Return the package for Warehouse confirmation.";
+                    notifyWorker(actor, parcel.orderId(), "DELIVERY_FAILED", "Delivery failed: " + reason + ".");
+                    clientNotices.deliveryFailed(parcel.orderId(), attempt.id());
+                    message = "Failed attempt saved. Hand the package back to the warehouse.";
                 }
                 default -> throw bad("Choose Delivered or Failed.");
             }
@@ -135,7 +146,7 @@ class DeliveryAttemptService {
 
     private Map<String, Object> saveProof(long actor, long packageId, String type, byte[] bytes) {
         var parcel = heldPackage(actor, packageId);
-        var attempt = checkedAttempt(actor, parcel, packageId, currentPickup(actor, packageId));
+        var attempt = checkedAttempt(actor, parcel, packageId, currentPickup(actor, packageId, parcel.orderId()));
         long count = db.sql("SELECT COUNT(*) FROM delivery_proof WHERE delivery_attempt_id = :attempt")
                 .param("attempt", attempt.id()).query(Long.class).single();
         if (count >= 10) throw bad("This attempt already has enough saved images. Use a saved proof.");
@@ -165,32 +176,31 @@ class DeliveryAttemptService {
                 .optional().orElseThrow(() -> missing("Proof not found."));
         if (proof.workerId() != actor || !"IN_PROGRESS".equals(proof.outcome())) throw denied();
         var parcel = heldPackage(actor, proof.packageId());
-        var attempt = checkedAttempt(actor, parcel, proof.packageId(), currentPickup(actor, proof.packageId()));
+        var attempt = checkedAttempt(actor, parcel, proof.packageId(), currentPickup(actor, proof.packageId(), parcel.orderId()));
         if (attempt.id() != proof.attemptId()) throw denied();
         return proofStore.read(proof.reference());
     }
 
     private PackageState heldPackage(long actor, long packageId) {
+        long order = db.sql("SELECT order_id FROM delivery_package WHERE package_id = :parcel").param("parcel", packageId)
+                .query(Long.class).optional().orElseThrow(() -> missing("Package not found."));
+        String status = db.sql("SELECT order_status FROM customer_order WHERE order_id = :order FOR UPDATE").param("order", order)
+                .query(String.class).single();
         var parcel = db.sql("""
-                SELECT p.order_id, p.current_handler_user_id, p.custody_status, p.delivery_detail_id,
-                    p.delivery_hold_reason, o.order_status, o.client_user_id
-                FROM delivery_package p
-                JOIN customer_order o ON o.order_id = p.order_id
-                WHERE p.package_id = :parcel
-                FOR UPDATE OF p, o
+                SELECT current_handler_user_id, custody_status, delivery_detail_id
+                FROM delivery_package WHERE package_id = :parcel FOR UPDATE
                 """).param("parcel", packageId).query((rs, row) -> new PackageState(
-                rs.getLong("order_id"), rs.getLong("client_user_id"), rs.getObject("current_handler_user_id", Long.class),
-                rs.getString("custody_status"), rs.getObject("delivery_detail_id", Long.class),
-                rs.getString("delivery_hold_reason"), rs.getString("order_status")))
+                order, rs.getObject("current_handler_user_id", Long.class), rs.getString("custody_status"),
+                rs.getObject("delivery_detail_id", Long.class), status))
                 .optional().orElseThrow(() -> missing("Package not found."));
-        if (!"DELIVERY".equals(parcel.custody()) || !Objects.equals(parcel.holderId(), actor)) throw denied();
-        if (parcel.holdReason() != null && !parcel.holdReason().isBlank()) {
-            throw conflict("Resolve the package hold before changing this delivery.");
+        if (!"DELIVERY".equals(parcel.custody()) || !Objects.equals(parcel.holderId(), actor)) {
+            changed.checkPreviousDeliveryWorker(order, actor);
+            throw denied();
         }
         return parcel;
     }
 
-    private Pickup currentPickup(long actor, long packageId) {
+    private Pickup currentPickup(long actor, long packageId, long orderId) {
         var pickup = db.sql("""
                 SELECT e.custody_event_id, e.event_type, e.actor_user_id, e.pickup_list_id,
                     assignment.new_worker_user_id
@@ -198,7 +208,8 @@ class DeliveryAttemptService {
                 LEFT JOIN LATERAL (
                     SELECT new_worker_user_id
                     FROM delivery_assignment_history h
-                    WHERE h.package_id = e.package_id AND h.assigned_at >= e.event_time
+                    WHERE h.package_id = e.package_id AND h.assignment_kind = 'REASSIGNED_WHILE_HELD'
+                      AND h.assigned_at >= e.event_time
                     ORDER BY h.assigned_at DESC, h.assignment_id DESC
                     LIMIT 1
                 ) assignment ON TRUE
@@ -209,12 +220,16 @@ class DeliveryAttemptService {
                 """).param("parcel", packageId).query((rs, row) -> new Pickup(
                 rs.getLong("custody_event_id"), rs.getObject("pickup_list_id", Long.class), rs.getString("event_type"),
                 rs.getObject("actor_user_id", Long.class), rs.getObject("new_worker_user_id", Long.class)))
-                .optional().orElseThrow(() -> conflict("This package has no current pickup."));
-        if (!"PICKED_UP".equals(pickup.event())) {
+                .optional().orElse(null);
+        if (pickup == null || !"PICKED_UP".equals(pickup.event())) {
+            changed.check(orderId, "DELIVERY");
             throw conflict("This package has no current pickup.");
         }
         Long worker = pickup.assignedWorker() == null ? pickup.originalWorker() : pickup.assignedWorker();
-        if (!Objects.equals(worker, actor)) throw denied();
+        if (!Objects.equals(worker, actor)) {
+            changed.check(orderId, "DELIVERY");
+            throw denied();
+        }
         return pickup;
     }
 
@@ -249,13 +264,21 @@ class DeliveryAttemptService {
 
     private Attempt checkedAttempt(long actor, PackageState parcel, long packageId, Pickup pickup) {
         if (!"OUT_FOR_DELIVERY".equals(parcel.status())) {
+            changed.check(parcel.orderId(), "DELIVERY");
             throw conflict("Start the current delivery before submitting proof or an outcome.");
         }
         var attempt = activeAttempt(packageId)
-                .orElseThrow(() -> conflict("No current delivery attempt is active."));
-        if (attempt.workerId() != actor) throw denied();
+                .orElseThrow(() -> {
+                    changed.check(parcel.orderId(), "DELIVERY");
+                    return conflict("No current delivery attempt is active.");
+                });
+        if (attempt.workerId() != actor) {
+            changed.check(parcel.orderId(), "DELIVERY");
+            throw denied();
+        }
         if (!Objects.equals(attempt.pickupId(), pickup.id())
                 || attempt.detailId() != frozenDetail(parcel, packageId)) {
+            changed.check(parcel.orderId(), "DELIVERY");
             throw conflict("This attempt does not match the current pickup and delivery detail.");
         }
         return attempt;
@@ -293,18 +316,17 @@ class DeliveryAttemptService {
     private void closeAttempt(long attemptId, String outcome, String reason, String note) {
         db.sql("""
                 UPDATE delivery_attempt
-                SET outcome = :outcome, end_time = NOW(), failure_reason = :reason, internal_note = :note
+                SET outcome = :outcome, end_time = clock_timestamp(), failure_reason = :reason, internal_note = :note
                 WHERE delivery_attempt_id = :attempt
                 """).param("attempt", attemptId).param("outcome", outcome)
                 .param("reason", reason, Types.VARCHAR).param("note", note, Types.VARCHAR).update();
     }
 
-    private void notifyUsers(long actor, PackageState parcel, String type, String message) {
+    private void notifyWorker(long actor, long orderId, String type, String message) {
         db.sql("""
                 INSERT INTO notification (recipient_user_id, order_id, type, message)
-                SELECT DISTINCT recipient, :orderId, :type, :message
-                FROM (VALUES (CAST(:worker AS BIGINT)), (CAST(:client AS BIGINT))) recipients(recipient)
-                """).param("worker", actor).param("client", parcel.clientId()).param("orderId", parcel.orderId())
+                VALUES (:worker, :orderId, :type, :message)
+                """).param("worker", actor).param("orderId", orderId)
                 .param("type", type).param("message", message).update();
     }
 
@@ -334,7 +356,7 @@ class DeliveryAttemptService {
                 """).param("reference", reference).query(Boolean.class).single());
         var expired = db.sql("""
                 SELECT delivery_attempt_id FROM delivery_attempt
-                WHERE delivery_managed AND end_time < NOW() - INTERVAL '365 days' AND outcome IN ('DELIVERED', 'FAILED')
+                WHERE delivery_managed AND end_time < NOW() - INTERVAL '365 days' AND outcome IN ('DELIVERED', 'FAILED', 'STOPPED')
                 ORDER BY end_time
                 """).query(Long.class).list();
         for (long attempt : expired) {
@@ -365,8 +387,7 @@ class DeliveryAttemptService {
         }
     }
 
-    private record PackageState(long orderId, long clientId, Long holderId, String custody, Long detailId,
-            String holdReason, String status) {}
+    private record PackageState(long orderId, Long holderId, String custody, Long detailId, String status) {}
     private record Pickup(long id, Long listId, String event, Long originalWorker, Long assignedWorker) {}
     private record Attempt(long id, long workerId, Long pickupId, long detailId) {}
     private record Proof(long id, String reference) {}

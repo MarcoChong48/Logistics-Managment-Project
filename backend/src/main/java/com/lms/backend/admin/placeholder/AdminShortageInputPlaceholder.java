@@ -63,7 +63,9 @@ public class AdminShortageInputPlaceholder {
         List<ShortageCase> adminReceiveShortageReportOrderCases =
                 adminShortageCaseRepository.findAllByOrderIDForUpdate(orderID);
         if (SharedOrderStatus.CANCELLED.name().equals(adminReceiveShortageReportOrder.orderStatus)
-                || SharedOrderStatus.DELIVERED.name().equals(adminReceiveShortageReportOrder.orderStatus)) {
+                || SharedOrderStatus.DELIVERED.name().equals(adminReceiveShortageReportOrder.orderStatus)
+                || SharedOrderStatus.PICKING_FAILED.name().equals(adminReceiveShortageReportOrder.orderStatus)
+                || SharedOrderStatus.RETURN_DAMAGED.name().equals(adminReceiveShortageReportOrder.orderStatus)) {
             throw new SharedRuleException(HttpStatus.CONFLICT, "ADMIN_ORDER_STATE_CONFLICT",
                     "The order cannot receive a shortage report in its current state.");
         }

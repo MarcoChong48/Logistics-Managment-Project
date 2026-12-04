@@ -2,7 +2,6 @@ package com.lms.backend.warehouse;
 
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PAYMENT_STATUS_ACCEPTED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKING_TASK_STATUS_IN_PROGRESS;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKING_TASK_STATUS_PACKED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKING_TASK_STATUS_PENDING;
 
 import java.awt.image.BufferedImage;
@@ -43,6 +42,7 @@ public class WarehouseOrderService {
     private final JdbcClient warehouseOrderDatabase;
     private final SharedCurrentUserReader warehouseOrderCurrentUserReader;
     private final WarehousePickingService warehouseOrderPickingService;
+    private final WarehousePackingView packingView;
 
     /**
      * What it does: Receives the database, signed-in user reader and picking rules.
@@ -51,10 +51,11 @@ public class WarehouseOrderService {
      */
     public WarehouseOrderService(JdbcClient warehouseOrderDatabase,
             SharedCurrentUserReader warehouseOrderCurrentUserReader,
-            WarehousePickingService warehouseOrderPickingService) {
+            WarehousePickingService warehouseOrderPickingService, WarehousePackingView packingView) {
         this.warehouseOrderDatabase = warehouseOrderDatabase;
         this.warehouseOrderCurrentUserReader = warehouseOrderCurrentUserReader;
         this.warehouseOrderPickingService = warehouseOrderPickingService;
+        this.packingView = packingView;
     }
 
     // ===== SECTION 2: warehouseViewSummary =====
@@ -212,9 +213,11 @@ public class WarehouseOrderService {
             timelineRowList.add(new WarehouseActivityRow(state.confirmPackingTime(), state.orderReference(),
                     "PACKED", "Packing confirmed. Order ready for delivery pickup."));
         }
+        timelineRowList.addAll(packingView.timeline(state));
         timelineRowList.sort(Comparator.comparing(WarehouseActivityRow::time));
         return new WarehouseViewOrderResponse(state.orderReference(), state.orderStatus(), (java.time.Instant) order[0],
-                warehouseOrderPickingService.warehouseReadTaskLineList(state.orderID()), timelineRowList);
+                warehouseOrderPickingService.warehouseReadTaskLineList(state.orderID()), timelineRowList,
+                WarehousePackingView.canView(state));
     }
 
     // ===== SECTION 7: warehouseViewOrderQRCode =====
@@ -236,8 +239,7 @@ public class WarehouseOrderService {
         return warehouseOrderDatabase.sql("""
                 SELECT p.package_qr_code FROM customer_order o JOIN delivery_package p USING (order_id)
                 JOIN picking_task t USING (order_id)
-                WHERE o.order_reference = :reference AND t.task_status = 'PACKED'
-                  AND t.confirm_packing_time IS NOT NULL
+                WHERE o.order_reference = :reference AND t.confirm_packing_time IS NOT NULL AND p.emptied_at IS NULL
                 """).param("reference", orderReference.strip()).query(String.class).optional()
                 .orElseThrow(() -> new SharedRuleException(HttpStatus.NOT_FOUND, "WAREHOUSE_PACKAGE_NOT_FOUND",
                         "No packed package matches this order."));
@@ -392,12 +394,19 @@ public class WarehouseOrderService {
                        'Packing confirmed. Order ready for delivery pickup.'
                 FROM picking_task task
                 JOIN customer_order o ON o.order_id = task.order_id
-                WHERE task.task_status = :packed AND task.confirm_packing_time >= date_trunc('day', NOW())
+                WHERE task.confirm_packing_time >= date_trunc('day', NOW())
                   AND (SELECT assignment.worker_user_id FROM picking_assignment_history assignment
                        WHERE assignment.picking_task_id = task.picking_task_id
                        ORDER BY assignment.assigned_at DESC, assignment.assignment_id DESC LIMIT 1) = :userID
-                """).param("packed", SHARED_PICKING_TASK_STATUS_PACKED).param("userID", userID)
+                """).param("userID", userID)
                 .query(WarehouseOrderService::warehouseReadActivityRow).list());
+        activityRowList.addAll(warehouseOrderDatabase.sql("""
+                SELECT audit.event_time, o.order_reference, 'PICKING_FAILED',
+                       'Picking cancelled. An Admin refunds and cancels the order.'
+                FROM audit_log audit JOIN customer_order o ON o.order_id::text = audit.target_id
+                WHERE audit.target_type = 'ORDER' AND audit.action = 'PICKING_CANCELLED'
+                  AND audit.actor_user_id = :userID AND audit.event_time >= date_trunc('day', NOW())
+                """).param("userID", userID).query(WarehouseOrderService::warehouseReadActivityRow).list());
         activityRowList.sort(Comparator.comparing(WarehouseActivityRow::time));
         List<WarehouseActivityRow> scanErrorRowList = new ArrayList<>(warehouseOrderDatabase.sql("""
                 SELECT scan.scan_time, o.order_reference, scan.result, COALESCE(scan.reason, 'Scan rejected.')

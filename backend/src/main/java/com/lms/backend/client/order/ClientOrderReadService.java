@@ -82,6 +82,7 @@ class ClientOrderReadService {
         addEvent(history, "ORDER_PLACED", order.createdAt().toInstant(), null, null);
         addEvent(history, "PICKING_STARTED", fulfillment.pickingStartedAt(), null, null);
         addEvent(history, "PACKING_CONFIRMED", fulfillment.packingConfirmedAt(), null, null);
+        addEvent(history, "PICKING_FAILED", fulfillment.pickingFailedAt(), null, null);
         addEvent(history, "PACKAGE_CREATED", fulfillment.packageCreatedAt(), null, null);
 
         var cycleByPickup = new HashMap<Long, Integer>();
@@ -99,6 +100,8 @@ class ClientOrderReadService {
                     addEvent(history, "PACKAGE_PICKED_UP", event.occurredAt(), null, cycle);
                 }
                 cycleByPickup.put(event.id(), cycle);
+            } else if ("RETURN_REQUESTED".equals(event.type())) {
+                addEvent(history, "PACKAGE_RETURN_STARTED", event.occurredAt(), null, null);
             } else {
                 addEvent(history, "PACKAGE_RETURNED_TO_WAREHOUSE", event.occurredAt(), null, null);
             }
@@ -125,7 +128,7 @@ class ClientOrderReadService {
         history.sort(Comparator.comparing(TrackingEvent::occurredAt));
         String status = publicStatus(order.status());
         return new ClientOrderTrackingResponse(order.reference(), status, statusLabel(status), null, false,
-                history, attempts, paymentAttempts(order.id()));
+                history, attempts, paymentAttempts(order.id()), ClientOrderService.canChangeDeliveryDetails(status));
     }
 
     private OrderRow requireOwned(long clientId, String reference) {
@@ -199,11 +202,14 @@ class ClientOrderReadService {
             case "AWAITING_PAYMENT" -> "Awaiting payment";
             case "READY_FOR_PICKING" -> "Ready for picking";
             case "PICKING" -> "Picking";
+            case "PICKING_FAILED" -> "Picking failed";
             case "READY_FOR_PICKUP" -> "Ready for pickup";
             case "SHIPPED" -> "Shipped";
             case "OUT_FOR_DELIVERY" -> "Out for delivery";
             case "DELIVERY_FAILED" -> "Delivery failed";
+            case "AWAITING_WAREHOUSE" -> "Awaiting Warehouse";
             case "READY_FOR_REDELIVERY" -> "Ready for redelivery";
+            case "RETURN_DAMAGED" -> "Return damaged";
             case "DELIVERED" -> "Delivered";
             case "CANCELLED" -> "Cancelled";
             default -> "Status unavailable";

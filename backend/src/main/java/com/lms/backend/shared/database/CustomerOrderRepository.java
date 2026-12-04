@@ -66,13 +66,23 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
                  ORDER BY refund.createdTime DESC, refund.refundID DESC LIMIT 1),
                 CASE WHEN EXISTS (SELECT 1 FROM ShortageCase shortage
                                   WHERE shortage.orderID = orders.orderID AND shortage.caseStatus IN :caseStatusList)
-                          OR EXISTS (SELECT 1 FROM ClientInstruction instruction
-                                     WHERE instruction.orderID = orders.orderID AND instruction.status = :status)
-                     THEN true ELSE false END)
+                           OR orders.orderStatus IN ('PICKING_FAILED', 'RETURN_DAMAGED')
+                           OR (packageRow.custodyStatus = 'WAREHOUSE' AND packageRow.assignedDeliveryUserID IS NULL
+                               AND orders.orderStatus IN ('READY_FOR_PICKUP', 'READY_FOR_REDELIVERY'))
+                      THEN true ELSE false END,
+                 packageRow.packageID,
+                 CASE WHEN packageRow.custodyStatus = 'DELIVERY' THEN holder.username
+                      WHEN orders.orderStatus IN ('READY_FOR_PICKUP', 'READY_FOR_REDELIVERY') THEN collector.username END,
+                 CASE WHEN packageRow.custodyStatus = 'WAREHOUSE' AND packageRow.assignedDeliveryUserID IS NULL
+                       AND orders.orderStatus IN ('READY_FOR_PICKUP', 'READY_FOR_REDELIVERY') THEN true ELSE false END)
             FROM CustomerOrder orders
             JOIN AppUser client ON client.userID = orders.clientUserID
+             LEFT JOIN DeliveryPackage packageRow ON packageRow.orderID = orders.orderID AND packageRow.emptiedTime IS NULL
+             LEFT JOIN AppUser holder ON holder.userID = packageRow.currentHandlerUserID
+             LEFT JOIN AppUser collector ON collector.userID = packageRow.assignedDeliveryUserID
             WHERE (LOCATE(LOWER(:adminSearchOrderKeyword), LOWER(orders.orderReference)) > 0
-                OR LOCATE(LOWER(:adminSearchOrderKeyword), LOWER(client.username)) > 0)
+                 OR LOCATE(LOWER(:adminSearchOrderKeyword), LOWER(client.username)) > 0
+                 OR CAST(packageRow.packageID AS String) = :adminSearchOrderKeyword)
                 AND orders.orderStatus = COALESCE(:adminSearchOrderOrderStatus, orders.orderStatus)
                 AND orders.createdTime >= COALESCE(:adminSearchOrderCreatedFromTime, orders.createdTime)
                 AND orders.createdTime <= COALESCE(:adminSearchOrderCreatedToTime, orders.createdTime)
@@ -81,15 +91,17 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
             SELECT COUNT(orders)
             FROM CustomerOrder orders
             JOIN AppUser client ON client.userID = orders.clientUserID
+             LEFT JOIN DeliveryPackage packageRow ON packageRow.orderID = orders.orderID AND packageRow.emptiedTime IS NULL
             WHERE (LOCATE(LOWER(:adminSearchOrderKeyword), LOWER(orders.orderReference)) > 0
-                OR LOCATE(LOWER(:adminSearchOrderKeyword), LOWER(client.username)) > 0)
+                 OR LOCATE(LOWER(:adminSearchOrderKeyword), LOWER(client.username)) > 0
+                 OR CAST(packageRow.packageID AS String) = :adminSearchOrderKeyword)
                 AND orders.orderStatus = COALESCE(:adminSearchOrderOrderStatus, orders.orderStatus)
                 AND orders.createdTime >= COALESCE(:adminSearchOrderCreatedFromTime, orders.createdTime)
                 AND orders.createdTime <= COALESCE(:adminSearchOrderCreatedToTime, orders.createdTime)
             """)
     Page<AdminSearchOrderRow> adminSearchOrder(String adminSearchOrderKeyword, String adminSearchOrderOrderStatus,
             Instant adminSearchOrderCreatedFromTime, Instant adminSearchOrderCreatedToTime,
-            Collection<String> caseStatusList, String status, Pageable adminSearchOrderPage);
+             Collection<String> caseStatusList, Pageable adminSearchOrderPage);
 
     /**
      * What it does: Counts the orders shown in the order list by their stored status.
@@ -112,51 +124,6 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
      */
     @Query("SELECT client.username FROM AppUser client WHERE client.userID = :clientUserID")
     String adminViewOrderClientUsername(Long clientUserID);
-
-    // ===== SECTION 3: FAILED DELIVERY CASE FACTS =====
-
-    /**
-     * What it does: Reads the public facts for each failed order, before the service applies its filter.
-     * Input: The stored order, attempt, custody, instruction, reminder and shortage words.
-     * Output: One row per failed order, oldest failure first, with no delivery details or proof fields.
-     */
-    @Query("""
-            SELECT orders.orderID, orders.orderReference,
-                (SELECT COUNT(attempt) FROM DeliveryAttempt attempt
-                 WHERE attempt.packageID = deliveryPackage.packageID AND attempt.outcome = :failedOutcome),
-                latestFailure.failureReason, latestFailure.endTime, latestFailure.internalNote, worker.username,
-                returnEvent.eventTime, pendingInstruction.instructionID, pendingInstruction.instructionType,
-                pendingInstruction.source, pendingInstruction.submittedTime,
-                (SELECT MAX(reminder.createdTime) FROM Notification reminder
-                 WHERE reminder.orderID = orders.orderID AND reminder.type = :reminderType),
-                CASE WHEN EXISTS (SELECT 1 FROM ShortageCase shortage
-                                  WHERE shortage.orderID = orders.orderID AND shortage.caseStatus IN :caseStatusList)
-                     THEN true ELSE false END,
-                CASE WHEN EXISTS (SELECT 1 FROM Payment payment WHERE payment.orderID = orders.orderID
-                                  AND payment.acceptedTime IS NOT NULL AND payment.amount > 0)
-                     THEN true ELSE false END
-            FROM CustomerOrder orders
-            LEFT JOIN DeliveryPackage deliveryPackage ON deliveryPackage.orderID = orders.orderID
-            LEFT JOIN DeliveryAttempt latestFailure ON latestFailure.deliveryAttemptID = (
-                SELECT attempt.deliveryAttemptID FROM DeliveryAttempt attempt
-                WHERE attempt.packageID = deliveryPackage.packageID AND attempt.outcome = :failedOutcome
-                ORDER BY attempt.endTime DESC NULLS LAST, attempt.deliveryAttemptID DESC LIMIT 1)
-            LEFT JOIN AppUser worker ON worker.userID = latestFailure.deliveryWorkerID
-            LEFT JOIN PackageCustodyEvent returnEvent ON deliveryPackage.custodyStatus = :warehouseCustody
-                AND returnEvent.custodyEventID = (
-                    SELECT receipt.custodyEventID FROM PackageCustodyEvent receipt
-                    WHERE receipt.packageID = deliveryPackage.packageID AND receipt.eventType = :returnEventType
-                        AND receipt.eventTime >= latestFailure.endTime
-                    ORDER BY receipt.eventTime DESC, receipt.custodyEventID DESC LIMIT 1)
-            LEFT JOIN ClientInstruction pendingInstruction ON pendingInstruction.instructionID = (
-                SELECT instruction.instructionID FROM ClientInstruction instruction
-                WHERE instruction.orderID = orders.orderID AND instruction.status = :pendingStatus
-                ORDER BY instruction.submittedTime DESC, instruction.instructionID DESC LIMIT 1)
-            WHERE orders.orderStatus = :orderStatus
-            ORDER BY latestFailure.endTime ASC NULLS LAST, orders.orderID ASC
-            """)
-    List<Object[]> adminSearchFailedDeliveryCase(String orderStatus, String failedOutcome, String warehouseCustody,
-            String returnEventType, String pendingStatus, String reminderType, Collection<String> caseStatusList);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<CustomerOrder> findByOrderReferenceAndClientUserID(String orderReference, Long clientUserID);

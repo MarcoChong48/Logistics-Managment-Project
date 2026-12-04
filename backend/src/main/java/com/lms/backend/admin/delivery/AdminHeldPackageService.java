@@ -3,8 +3,8 @@ package com.lms.backend.admin.delivery;
 import static com.lms.backend.admin.common.AdminCommonRule.ADMIN_TABLE_PAGE_SIZE;
 import static com.lms.backend.admin.common.AdminCommonRule.adminCheckReasonText;
 import static com.lms.backend.admin.common.AdminCommonRule.adminCountPage;
+import static com.lms.backend.admin.common.AdminPrivateValueRule.adminHidePrivateValue;
 import static com.lms.backend.shared.log.SharedAuditAction.SHARED_AUDIT_ACTION_DELIVERY_REASSIGNED;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_CUSTODY_STATUS_WAREHOUSE;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -28,6 +28,7 @@ import com.lms.backend.shared.database.DeliveryAssignmentHistory;
 import com.lms.backend.shared.database.DeliveryAssignmentHistoryRepository;
 import com.lms.backend.shared.database.DeliveryPackageRepository;
 import com.lms.backend.shared.error.SharedRuleException;
+import com.lms.backend.shared.fulfillment.PackageAssignments;
 import com.lms.backend.shared.log.SharedAuditLogWriter;
 import com.lms.backend.shared.login.SharedCurrentUser;
 import com.lms.backend.shared.login.SharedCurrentUserReader;
@@ -57,14 +58,16 @@ public class AdminHeldPackageService {
                     SELECT history.new_worker_user_id, history.assigned_at
                     FROM delivery_assignment_history history
                     WHERE history.package_id = package.package_id
+                      AND history.assignment_kind = 'REASSIGNED_WHILE_HELD'
+                      AND history.assigned_at >= (SELECT MAX(event_time) FROM package_custody_event
+                            WHERE package_id = package.package_id AND event_type = 'PICKED_UP')
                     ORDER BY history.assigned_at DESC, history.assignment_id DESC
                     LIMIT 1
                 ) assignment ON true
                 JOIN app_user responsible
                     ON responsible.user_id = COALESCE(assignment.new_worker_user_id, holder.user_id)
-                WHERE package.custody_status <> :warehouseCustodyStatus
+                WHERE package.custody_status = 'DELIVERY'
                     AND orders.order_status IN (:heldOrderStatusList)
-                    AND holder.role = :deliveryWorkerRole
             )
             """;
 
@@ -77,6 +80,7 @@ public class AdminHeldPackageService {
     private final SharedCurrentUserReader adminHeldPackageCurrentUserReader;
     private final SharedAuditLogWriter adminHeldPackageAuditLogWriter;
     private final SharedNotificationSender adminHeldPackageNotificationSender;
+    private final PackageAssignments assignments;
 
     /**
      * What it does: Connects the held-package service to the database, session, audit and notification services.
@@ -88,7 +92,7 @@ public class AdminHeldPackageService {
             DeliveryAssignmentHistoryRepository adminHeldPackageAssignmentRepository,
             AppUserRepository adminHeldPackageUserRepository, SharedCurrentUserReader adminHeldPackageCurrentUserReader,
             SharedAuditLogWriter adminHeldPackageAuditLogWriter,
-            SharedNotificationSender adminHeldPackageNotificationSender) {
+            SharedNotificationSender adminHeldPackageNotificationSender, PackageAssignments assignments) {
         this.adminHeldPackageDatabase = adminHeldPackageDatabase;
         this.adminHeldPackageRepository = adminHeldPackageRepository;
         this.adminHeldPackageAssignmentRepository = adminHeldPackageAssignmentRepository;
@@ -96,6 +100,7 @@ public class AdminHeldPackageService {
         this.adminHeldPackageCurrentUserReader = adminHeldPackageCurrentUserReader;
         this.adminHeldPackageAuditLogWriter = adminHeldPackageAuditLogWriter;
         this.adminHeldPackageNotificationSender = adminHeldPackageNotificationSender;
+        this.assignments = assignments;
     }
 
     // ===== SECTION 3: adminSearchHeldPackage =====
@@ -136,20 +141,29 @@ public class AdminHeldPackageService {
                     SELECT current_handler_user_id, COUNT(*) AS held_count FROM held GROUP BY current_handler_user_id
                 ), assigned_workload AS (
                     SELECT responsible_user_id, COUNT(*) AS responsible_count FROM held GROUP BY responsible_user_id
+                 ), waiting_workload AS (
+                     SELECT assigned_delivery_user_id, COUNT(*) AS waiting_count
+                     FROM delivery_package package JOIN customer_order orders USING (order_id)
+                     WHERE package.custody_status = 'WAREHOUSE' AND package.emptied_at IS NULL
+                       AND orders.order_status IN ('READY_FOR_PICKUP', 'READY_FOR_REDELIVERY')
+                     GROUP BY assigned_delivery_user_id
                 )
                 SELECT worker.user_id, worker.username, COALESCE(physical.held_count, 0) AS held_count,
-                       COALESCE(assigned.responsible_count, 0) AS responsible_count
+                        COALESCE(assigned.responsible_count, 0) AS responsible_count,
+                        COALESCE(waiting.waiting_count, 0) AS waiting_count
                 FROM app_user worker
                 LEFT JOIN physical_workload physical ON physical.current_handler_user_id = worker.user_id
                 LEFT JOIN assigned_workload assigned ON assigned.responsible_user_id = worker.user_id
-                WHERE worker.role = :deliveryWorkerRole AND worker.account_status = :activeAccountStatus
+                 LEFT JOIN waiting_workload waiting ON waiting.assigned_delivery_user_id = worker.user_id
+                 WHERE worker.role = 'DELIVERY_WORKER' AND worker.account_status = :activeAccountStatus
                 ORDER BY held_count, worker.username
                 """).param("activeAccountStatus", SharedAccountStatus.ACTIVE.name())
                 .query((adminViewDeliveryWorkerWorkloadResult, adminViewDeliveryWorkerWorkloadRowIndex) ->
                         new AdminViewDeliveryWorkerWorkloadRow(adminViewDeliveryWorkerWorkloadResult.getLong("user_id"),
                                 adminViewDeliveryWorkerWorkloadResult.getString("username"),
                                 adminViewDeliveryWorkerWorkloadResult.getLong("held_count"),
-                                adminViewDeliveryWorkerWorkloadResult.getLong("responsible_count")))
+                                adminViewDeliveryWorkerWorkloadResult.getLong("responsible_count"),
+                                adminViewDeliveryWorkerWorkloadResult.getLong("waiting_count")))
                 .list();
         return new AdminViewDeliveryWorkerWorkloadResponse(adminViewDeliveryWorkerWorkloadRowList);
     }
@@ -167,6 +181,10 @@ public class AdminHeldPackageService {
             AdminReassignDeliveryRequest adminReassignDeliveryRequest) {
         String adminReassignDeliveryReason =
                 adminCheckReasonText(adminReassignDeliveryRequest.adminReassignDeliveryReason());
+        assignments.lock();
+        Long newWorkerID = adminReassignDeliveryRequest.adminReassignDeliveryNewWorkerUserID();
+        AppUser replacement = adminFindReplacementAccount(newWorkerID);
+        lockPackageOrder(packageID);
         adminLockHeldPackage(packageID);
         AdminSearchHeldPackageRow adminReassignDeliveryPackage = adminReadHeldPackageQuery("""
                 SELECT * FROM held WHERE package_id = :packageID
@@ -175,18 +193,20 @@ public class AdminHeldPackageService {
                         "Only a package that a Delivery Worker holds can be reassigned."));
 
         // Validate the worker inside the transaction so an account change cannot invalidate the assignment.
-        Long adminReassignDeliveryNewWorkerUserID = adminReassignDeliveryRequest.adminReassignDeliveryNewWorkerUserID();
-        AppUser adminReassignDeliveryNewWorker =
-                adminReadDeliveryReplacementWorker(adminReassignDeliveryNewWorkerUserID);
+        if (SharedOrderStatus.CANCELLED.name().equals(adminReassignDeliveryPackage.adminSearchHeldPackageOrderStatus())) {
+            throw new SharedRuleException(HttpStatus.CONFLICT, "ADMIN_PACKAGE_STATE_CONFLICT",
+                    "A cancelled order's package must be returned to the warehouse.");
+        }
+        AppUser adminReassignDeliveryNewWorker = adminCheckDeliveryReplacementWorker(replacement);
         Long previousWorkerUserID = adminReassignDeliveryPackage.adminSearchHeldPackageResponsibleWorkerUserID();
-        if (adminReassignDeliveryNewWorkerUserID.equals(previousWorkerUserID)) {
+        if (newWorkerID.equals(previousWorkerUserID)) {
             throw new SharedRuleException(HttpStatus.CONFLICT, "ADMIN_WORKER_NOT_ALLOWED",
                     "This worker is already responsible for the delivery.");
         }
 
         SharedCurrentUser adminReassignDeliveryAdmin = adminHeldPackageCurrentUserReader.sharedReadCurrentUser();
         Instant assignedTime = adminSaveDeliveryReassignment(packageID, previousWorkerUserID,
-                adminReassignDeliveryNewWorkerUserID, adminReassignDeliveryAdmin.userID(), adminReassignDeliveryReason);
+                newWorkerID, adminReassignDeliveryAdmin.userID(), adminReassignDeliveryReason);
         adminRecordDeliveryReassignment(adminReassignDeliveryPackage, adminReassignDeliveryAdmin.userID(),
                 adminReassignDeliveryNewWorker, adminReassignDeliveryReason);
         String orderReference = adminReassignDeliveryPackage.adminSearchHeldPackageOrderReference();
@@ -197,6 +217,47 @@ public class AdminHeldPackageService {
         return new AdminDecidedRowResponse(adminReassignDeliveryMessage, null, username,
                 adminReassignDeliveryAdmin.username(), assignedTime, null, false);
     }
+
+    @Transactional
+    public AdminDecidedRowResponse adminChangeDeliveryWorker(long packageId, Long workerId, String inputReason) {
+        String reason = adminCheckReasonText(inputReason);
+        assignments.lock();
+        AppUser replacement = adminFindReplacementAccount(workerId);
+        lockPackageOrder(packageId);
+        adminLockHeldPackage(packageId);
+        var waiting = adminHeldPackageDatabase.sql("""
+                SELECT assigned_delivery_user_id, order_reference, order_status
+                FROM delivery_package package JOIN customer_order orders USING (order_id)
+                WHERE package.package_id = :id AND package.custody_status = 'WAREHOUSE' AND package.emptied_at IS NULL
+                  AND orders.order_status IN ('READY_FOR_PICKUP', 'READY_FOR_REDELIVERY')
+                """).param("id", packageId).query((row, ignored) -> new WaitingPackage(row.getObject(1, Long.class),
+                        row.getString(2), row.getString(3))).optional().orElseThrow(() ->
+                        new SharedRuleException(HttpStatus.CONFLICT, "ADMIN_PACKAGE_STATE_CONFLICT",
+                                "Only a package that waits at the warehouse can get another Delivery Worker."));
+        AppUser worker = adminCheckDeliveryReplacementWorker(replacement);
+        if (workerId.equals(waiting.previousWorker())) {
+            throw new SharedRuleException(HttpStatus.CONFLICT, "ADMIN_WORKER_NOT_ALLOWED",
+                    "This package is already assigned to this worker.");
+        }
+        var admin = adminHeldPackageCurrentUserReader.sharedReadCurrentUser();
+        Instant change = assignments.setAtWarehouse(packageId, workerId, admin.userID(), reason);
+        adminHeldPackageAuditLogWriter.sharedWriteAuditLog(admin.userID(), "DELIVERY_WORKER_CHANGED", "PACKAGE",
+                Long.toString(packageId), waiting.previousWorker() == null ? null : Map.of("workerUserID", waiting.previousWorker()),
+                Map.of("workerUserID", workerId, "username", worker.username, "reason", adminHidePrivateValue(reason),
+                        "orderReference", waiting.reference()));
+        return new AdminDecidedRowResponse("Package " + packageId + " is now assigned to " + worker.username + ".",
+                waiting.status(), worker.username, admin.username(), change, null, false);
+    }
+
+    private void lockPackageOrder(long packageId) {
+        adminHeldPackageDatabase.sql("""
+                SELECT order_id FROM customer_order WHERE order_id = (SELECT order_id FROM delivery_package WHERE package_id = :id)
+                FOR UPDATE
+                """).param("id", packageId).query(Long.class).optional().orElseThrow(() ->
+                new SharedRuleException(HttpStatus.NOT_FOUND, "ADMIN_PACKAGE_NOT_FOUND", "Package not found."));
+    }
+
+    private record WaitingPackage(Long previousWorker, String reference, String status) {}
 
     // ===== SECTION 6: HELPER FUNCTIONS =====
 
@@ -212,10 +273,9 @@ public class AdminHeldPackageService {
         // What: Package custody, the holder and the order state.
         // How to use: Read the shared rows saved by those roles. Test tools supply them until integration.
         return adminHeldPackageDatabase.sql(ADMIN_HELD_PACKAGE_QUERY + adminReadHeldPackageQueryStatement)
-                .param("warehouseCustodyStatus", SHARED_CUSTODY_STATUS_WAREHOUSE)
                 .param("heldOrderStatusList", List.of(SharedOrderStatus.SHIPPED.name(),
-                        SharedOrderStatus.OUT_FOR_DELIVERY.name(), SharedOrderStatus.DELIVERY_FAILED.name()))
-                .param("deliveryWorkerRole", SharedUserRole.DELIVERY_WORKER.name());
+                        SharedOrderStatus.OUT_FOR_DELIVERY.name(), SharedOrderStatus.DELIVERY_FAILED.name(),
+                        SharedOrderStatus.AWAITING_WAREHOUSE.name(), SharedOrderStatus.CANCELLED.name()));
     }
 
     /**
@@ -259,9 +319,11 @@ public class AdminHeldPackageService {
      * Input: The requested Delivery Worker account ID.
      * Output: The active Delivery Worker, or a worker-not-allowed conflict.
      */
-    private AppUser adminReadDeliveryReplacementWorker(Long userID) {
-        AppUser adminReadDeliveryReplacementWorkerAccount = userID == null ? null
-                : adminHeldPackageUserRepository.findByUserIDForChange(userID).orElse(null);
+    private AppUser adminFindReplacementAccount(Long userID) {
+        return userID == null ? null : adminHeldPackageUserRepository.findByUserIDForChange(userID).orElse(null);
+    }
+
+    private AppUser adminCheckDeliveryReplacementWorker(AppUser adminReadDeliveryReplacementWorkerAccount) {
         if (adminReadDeliveryReplacementWorkerAccount == null
                 || adminReadDeliveryReplacementWorkerAccount.role != SharedUserRole.DELIVERY_WORKER
                 || adminReadDeliveryReplacementWorkerAccount.accountStatus != SharedAccountStatus.ACTIVE) {
@@ -288,6 +350,7 @@ public class AdminHeldPackageService {
         adminSaveDeliveryReassignmentRow.previousWorkerUserID = previousWorkerUserID;
         adminSaveDeliveryReassignmentRow.newWorkerUserID = newWorkerUserID;
         adminSaveDeliveryReassignmentRow.assignedByAdminID = assignedByAdminID;
+        adminSaveDeliveryReassignmentRow.assignmentKind = "REASSIGNED_WHILE_HELD";
         adminSaveDeliveryReassignmentRow.reason = reason;
         adminSaveDeliveryReassignmentRow.assignedTime = Instant.now().truncatedTo(ChronoUnit.MICROS);
         adminHeldPackageAssignmentRepository.save(adminSaveDeliveryReassignmentRow);

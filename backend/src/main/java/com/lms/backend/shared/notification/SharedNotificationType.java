@@ -35,7 +35,16 @@ public enum SharedNotificationType {
     WORKER_DELIVERY_ASSIGNED("Delivery of order {orderReference} was assigned to you by an Admin. "
             + "Collect the package from the warehouse after it has been returned."),
     WORKER_DELIVERY_REMOVED("Delivery of order {orderReference} was moved to another worker by an Admin. "
-            + "Please return the package to the warehouse.");
+            + "Please return the package to the warehouse."),
+    WORKER_PACKAGE_TO_COLLECT("Package {packageID} of order {orderReference} is assigned to you. Collect it at the warehouse."),
+    WORKER_PACKAGE_MOVED("Package {packageID} of order {orderReference} was moved to another Delivery Worker. You no longer collect it."),
+    WORKER_PACKAGE_WITH_YOU("An Admin recorded that you have package {packageID} of order {orderReference}."),
+    WORKER_BRING_BACK("Order {orderReference} was cancelled. Bring package {packageID} back to the warehouse."),
+    WORKER_ORDER_CHANGED("An Admin changed order {orderReference} to {status}. You have no more work on it."),
+    WAREHOUSE_RETURN_COMING("Package {packageID} of order {orderReference} is on its way back. Check it when it arrives."),
+    ADMIN_PICKING_FAILED("Picking failed for {orderReference}: refund and cancel."),
+    ADMIN_RETURN_DAMAGED("Return damaged for {orderReference}: refund and cancel."),
+    ADMIN_PACKAGE_WAITING("Package {packageID} of order {orderReference} waits for a Delivery Worker.");
 
     private final String sharedFormatNotificationMessageTemplate;
 
@@ -57,5 +66,11 @@ public enum SharedNotificationType {
      */
     public String sharedFormatNotificationMessage(String orderReference) {
         return sharedFormatNotificationMessageTemplate.replace("{orderReference}", orderReference);
+    }
+
+    public String sharedFormatNotificationMessage(String orderReference, Long packageId, String status) {
+        return sharedFormatNotificationMessage(orderReference)
+                .replace("{packageID}", packageId == null ? "" : packageId.toString())
+                .replace("{status}", status == null ? "" : status);
     }
 }

@@ -20,7 +20,7 @@ public interface DeliveryAssignmentHistoryRepository extends JpaRepository<Deliv
             FROM DeliveryAssignmentHistory assignment
             LEFT JOIN AppUser previousWorker ON previousWorker.userID = assignment.previousWorkerUserID
             JOIN AppUser newWorker ON newWorker.userID = assignment.newWorkerUserID
-            JOIN AppUser administrator ON administrator.userID = assignment.assignedByAdminID
+            LEFT JOIN AppUser administrator ON administrator.userID = assignment.assignedByAdminID
             WHERE assignment.packageID = :packageID
             ORDER BY assignment.assignedTime DESC, assignment.assignmentID DESC
             """)

@@ -35,4 +35,13 @@ public class DeliveryPackage {
 
     @Column(name = "current_handler_user_id")
     public Long currentHandlerUserID;
+
+    @Column(name = "assigned_delivery_user_id")
+    public Long assignedDeliveryUserID;
+
+    @Column(name = "assigned_at")
+    public Instant assignedTime;
+
+    @Column(name = "emptied_at")
+    public Instant emptiedTime;
 }

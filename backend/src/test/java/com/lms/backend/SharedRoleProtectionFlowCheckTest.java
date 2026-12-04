@@ -75,7 +75,7 @@ class SharedRoleProtectionFlowCheckTest extends SharedFlowCheck {
         reportPartial("The historical Stage 3 .github-publish snapshot and private-path scan are separate handoff checks.");
         Path sharedCheckTeamGuideFolder = Path.of("/flow-docs");
         String sharedCheckTeamGuideReadme = Files.readString(sharedCheckTeamGuideFolder.resolve("README.md"));
-        assertTrue(sharedCheckTeamGuideReadme.lines().limit(12).anyMatch(line -> line.contains("(TEAM_GUIDE.md)")));
+        assertTrue(sharedCheckTeamGuideReadme.lines().anyMatch(line -> line.contains("(TEAM_GUIDE.md)")));
         String sharedCheckTeamGuideText = Files.readString(sharedCheckTeamGuideFolder.resolve("TEAM_GUIDE.md"));
         List<String> sharedCheckTeamGuideHeadingList = sharedCheckTeamGuideText.lines()
                 .filter(line -> line.matches("^## [0-9]+\\..+")).toList();

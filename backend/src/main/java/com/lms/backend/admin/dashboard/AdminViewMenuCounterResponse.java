@@ -4,6 +4,9 @@ package com.lms.backend.admin.dashboard;
 
 public record AdminViewMenuCounterResponse(
         long adminViewMenuCounterOpenShortageCaseCount,
-        long adminViewMenuCounterPendingClientInstructionCount,
-        long adminViewMenuCounterUnresolvedRefundCount) {
+        long adminViewMenuCounterPickingFailedCount,
+        long adminViewMenuCounterReturnDamagedCount,
+        long adminViewMenuCounterWaitingForDeliveryWorkerCount,
+        long adminViewMenuCounterUnresolvedRefundCount,
+        long adminViewMenuCounterUnreadNotificationCount) {
 }

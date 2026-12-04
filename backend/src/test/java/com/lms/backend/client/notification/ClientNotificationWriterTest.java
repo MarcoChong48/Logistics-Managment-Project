@@ -100,34 +100,28 @@ class ClientNotificationWriterTest {
 
     @Test
     @Transactional
-    void shippingRequiresPhysicalCollectionAndDeduplicatesAcrossEquivalentCustodyRows() {
+    void shippingRequiresPickupEvidenceAndDeduplicatesEachCustodyEvent() {
         long order = order(user("CLIENT"), "READY_FOR_PICKUP");
         long parcel = parcel(order);
-        long list = pickupList();
-        db.sql("INSERT INTO pickup_list_item (pickup_list_id,package_id) VALUES (:list,:parcel)")
-                .param("list", list).param("parcel", parcel).update();
-        assertEquals(EVIDENCE_MISSING, writer.shipped(order, list));
+        long pickup = custody(parcel, "PICKED_UP");
+        assertEquals(EVIDENCE_MISSING, writer.shipped(order, pickup));
         setOrderStatus(order, "SHIPPED");
-        assertEquals(EVIDENCE_MISSING, writer.shipped(order, list));
-        collect(parcel, list);
-        assertEquals(EVIDENCE_MISSING, writer.shipped(order, list));
-        recordPickup(parcel, list);
-        assertEquals(INSERTED, writer.shipped(order, list));
-        recordPickup(parcel, list);
-        assertEquals(ALREADY_RECORDED, writer.shipped(order, list));
+        assertEquals(EVIDENCE_MISSING, writer.shipped(order, -1));
+        assertEquals(INSERTED, writer.shipped(order, pickup));
+        assertEquals(ALREADY_RECORDED, writer.shipped(order, pickup));
         assertEquals(1L, count(order, "SHIPPED"));
 
         setOrderStatus(order, "OUT_FOR_DELIVERY");
-        assertEquals(ALREADY_RECORDED, writer.shipped(order, list));
-        assertEquals(EVIDENCE_MISSING, writer.shipped(order, pickupList()));
-
-        long nextList = pickupList();
-        db.sql("INSERT INTO pickup_list_item (pickup_list_id,package_id) VALUES (:list,:parcel)")
-                .param("list", nextList).param("parcel", parcel).update();
-        collect(parcel, nextList);
-        recordPickup(parcel, nextList);
+        assertEquals(ALREADY_RECORDED, writer.shipped(order, pickup));
+        long returned = custody(parcel, "RETURN_RECEIVED");
+        assertEquals(EVIDENCE_MISSING, writer.readyForRedelivery(order, returned));
+        setOrderStatus(order, "READY_FOR_REDELIVERY");
+        assertEquals(INSERTED, writer.readyForRedelivery(order, returned));
+        assertEquals(ALREADY_RECORDED, writer.readyForRedelivery(order, returned));
+        long nextPickup = custody(parcel, "PICKED_UP");
         setOrderStatus(order, "SHIPPED");
-        assertEquals(INSERTED, writer.shipped(order, nextList));
+        assertEquals(EVIDENCE_MISSING, writer.shipped(order, returned));
+        assertEquals(INSERTED, writer.shipped(order, nextPickup));
         assertEquals(2L, count(order, "SHIPPED"));
     }
 
@@ -222,23 +216,11 @@ class ClientNotificationWriterTest {
                 .param("id", order).param("qr", "PRIVATE-QR-" + UUID.randomUUID()).query(Long.class).single();
     }
 
-    private long pickupList() {
-        return db.sql("INSERT INTO pickup_list (list_qr_code,created_by_worker_id) VALUES (:code,:worker) RETURNING pickup_list_id")
-                .param("code", "PRIVATE-LIST-" + UUID.randomUUID()).param("worker", user("WAREHOUSE_WORKER")).query(Long.class).single();
-    }
-
-    private void collect(long parcel, long list) {
-        db.sql("""
-                UPDATE pickup_list_item SET collection_outcome='COLLECTED',collected_at=NOW()
-                WHERE package_id=:parcel AND pickup_list_id=:list
-                """).param("parcel", parcel).param("list", list).update();
-    }
-
-    private void recordPickup(long parcel, long list) {
-        db.sql("""
-                INSERT INTO package_custody_event (package_id,pickup_list_id,event_type,details)
-                VALUES (:parcel,:list,'PICKED_UP','{"internal":"PRIVATE-CUSTODY-NOTE"}')
-                """).param("parcel", parcel).param("list", list).update();
+    private long custody(long parcel, String type) {
+        return db.sql("""
+                INSERT INTO package_custody_event (package_id,event_type,details)
+                VALUES (:parcel,:type,'{"internal":"PRIVATE-CUSTODY-NOTE"}') RETURNING custody_event_id
+                """).param("parcel", parcel).param("type", type).query(Long.class).single();
     }
 
     private long address(long order) {

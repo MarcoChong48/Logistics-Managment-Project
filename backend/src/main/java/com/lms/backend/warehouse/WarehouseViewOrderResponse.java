@@ -11,5 +11,6 @@ public record WarehouseViewOrderResponse(
         String orderStatus,
         Instant createdTime,
         List<WarehouseTaskLine> lineList,
-        List<WarehouseActivityRow> timelineRowList) {
+        List<WarehouseActivityRow> timelineRowList,
+        boolean canViewPacking) {
 }

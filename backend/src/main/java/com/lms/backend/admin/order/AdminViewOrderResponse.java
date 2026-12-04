@@ -24,5 +24,7 @@ public record AdminViewOrderResponse(
         List<AdminViewOrderDeliveryAttemptRow> adminViewOrderDeliveryAttemptList,
         List<AdminViewOrderClientInstructionRow> adminViewOrderClientInstructionList,
         List<AdminViewOrderShortageCaseRow> adminViewOrderShortageCaseList,
-        List<AdminViewOrderTimelineRow> adminViewOrderTimelineList) {
+        List<AdminViewOrderTimelineRow> adminViewOrderTimelineList,
+        List<AdminViewOrderBrokenItemRow> adminViewOrderBrokenItemList,
+        boolean adminViewOrderIsDeliveredWithoutProof) {
 }

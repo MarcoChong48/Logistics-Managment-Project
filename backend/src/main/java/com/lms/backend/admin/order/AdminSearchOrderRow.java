@@ -15,5 +15,8 @@ public record AdminSearchOrderRow(
         BigDecimal totalAmount,
         String adminSearchOrderLatestPaymentStatus,
         String adminSearchOrderLatestRefundStatus,
-        boolean adminSearchOrderHasOpenCase) {
+        boolean adminSearchOrderHasOpenCase,
+        Long packageID,
+        String adminSearchOrderDeliveryWorkerUsername,
+        boolean adminSearchOrderIsWaitingForDeliveryWorker) {
 }

@@ -3,12 +3,17 @@ package com.lms.backend.admin.placeholder;
 import static com.lms.backend.admin.refund.AdminRefundRule.adminCheckRefundBlocksRequest;
 import static com.lms.backend.shared.log.SharedAuditAction.SHARED_AUDIT_ACTION_REFUND_STATUS_CHECKED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PAYMENT_STATUS_REFUND_REQUIRED;
+import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PAYMENT_STATUS_ACCEPTED;
+import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PAYMENT_STATUS_ENDED_UNPAID;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_REFUND_STATUS_FAILED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_REFUND_STATUS_REQUESTED;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -65,9 +70,11 @@ public class AdminRefundTemporary implements AdminRefundPlaceholder {
         // To: Payment.
         // What: A request to refund the newest positive accepted payment in full.
         // How to use: Replace new requests with provider calls. Payment settles any other accepted payments separately.
-        Payment adminRequestFullRefundPayment = adminRequestFullRefundPaymentRepository
-                .findPaidPaymentByOrderIDForUpdate(orderID)
-                .orElse(null);
+        var candidates = adminRequestFullRefundPaymentRepository.findPaidPaymentsByOrderIDForUpdate(orderID);
+        candidates.stream().filter(payment -> payment.recordedByUserID != null).forEach(this::endRecordedPayment);
+        Payment adminRequestFullRefundPayment = candidates.stream().filter(payment -> payment.recordedByUserID == null)
+                .max(Comparator.comparing((Payment payment) -> payment.acceptedTime)
+                        .thenComparing(payment -> payment.paymentID)).orElse(null);
         if (adminRequestFullRefundPayment == null) {
             return new AdminRequestFullRefundAnswer(null, false);
         }
@@ -97,8 +104,45 @@ public class AdminRefundTemporary implements AdminRefundPlaceholder {
     @Transactional(propagation = Propagation.MANDATORY)
     public void recordClientCancellationRefunds(long orderId) {
         for (Payment payment : adminRequestFullRefundPaymentRepository.findPaidPaymentsByOrderIDForUpdate(orderId)) {
-            recordInitialRefund(payment.paymentID, payment.amount);
+            if (payment.recordedByUserID != null) {
+                endRecordedPayment(payment);
+            } else {
+                recordInitialRefund(payment.paymentID, payment.amount);
+            }
         }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public StatusRefunds refundForUnpaidStatus(long orderId) {
+        var candidates = adminRequestFullRefundPaymentRepository.findPaidPaymentsByOrderIDForUpdate(orderId).stream()
+                .filter(payment -> SHARED_PAYMENT_STATUS_ACCEPTED.equals(payment.paymentStatus))
+                .sorted(Comparator.comparing((Payment payment) -> payment.acceptedTime)
+                        .thenComparing(payment -> payment.paymentID).reversed()).toList();
+        var newRefundIds = new ArrayList<Long>();
+        var total = BigDecimal.ZERO;
+        boolean endedRecordedPayment = false;
+        for (Payment payment : candidates) {
+            if (payment.recordedByUserID != null) {
+                endRecordedPayment(payment);
+                endedRecordedPayment = true;
+                continue;
+            }
+            if (adminRequestFullRefundRefundRepository
+                    .findByPaymentIDOrderByCreatedTimeDescRefundIDDesc(payment.paymentID).isEmpty()) {
+                newRefundIds.add(saveRequestedRefund(payment.paymentID, payment.amount));
+                total = total.add(payment.amount);
+            }
+        }
+        adminRequestFullRefundPaymentRepository.flush();
+        return new StatusRefunds(List.copyOf(newRefundIds), total, endedRecordedPayment);
+    }
+
+    private void endRecordedPayment(Payment payment) {
+        payment.paymentStatus = SHARED_PAYMENT_STATUS_ENDED_UNPAID;
+        payment.acceptedTime = null;
+    }
+
+    public record StatusRefunds(List<Long> ids, BigDecimal total, boolean endedRecordedPayment) {
     }
 
     @Override

@@ -22,8 +22,11 @@ public class FulfillmentEligibility {
     @Transactional(propagation = Propagation.MANDATORY)
     public OptionalLong heldPayment(long orderId) {
         var attempts = db.sql("""
-                SELECT payment_id, payment_status, accepted_at IS NOT NULL, amount > 0
-                FROM payment WHERE order_id = :orderId ORDER BY payment_id FOR UPDATE
+                SELECT p.payment_id, p.payment_status, p.accepted_at IS NOT NULL, p.amount > 0
+                FROM payment p WHERE p.order_id = :orderId
+                    AND NOT (p.payment_status = 'PENDING' AND p.ended_at IS NOT NULL)
+                    AND NOT EXISTS (SELECT 1 FROM refund r WHERE r.payment_id = p.payment_id)
+                ORDER BY p.accepted_at DESC NULLS LAST, p.payment_id DESC FOR UPDATE
                 """).param("orderId", orderId)
                 .query((rows, index) -> new Attempt(rows.getLong(1), rows.getString(2),
                         rows.getBoolean(3), rows.getBoolean(4))).list();
@@ -33,19 +36,20 @@ public class FulfillmentEligibility {
             if ("ENDED_UNPAID".equals(attempt.status()) && !attempt.timestamped()) {
                 continue;
             }
-            if (paymentId != null || !"ACCEPTED".equals(attempt.status()) || !attempt.timestamped()
-                    || !attempt.positiveAmount()) {
+            if (!"ACCEPTED".equals(attempt.status()) || !attempt.timestamped() || !attempt.positiveAmount()) {
                 return OptionalLong.empty();
             }
-            paymentId = attempt.id();
+            // The newest accepted payment is the one an Admin can attach the order's holds to.
+            if (paymentId == null) {
+                paymentId = attempt.id();
+            }
         }
         if (paymentId == null || !orderRows.checkoutHoldsAllItems(orderId, paymentId)) {
             return OptionalLong.empty();
         }
 
         boolean conflictingEvidence = db.sql("""
-                SELECT EXISTS (SELECT 1 FROM refund WHERE payment_id = :paymentId)
-                    OR EXISTS (
+                SELECT EXISTS (
                         SELECT 1 FROM stock_reservation r JOIN order_item i USING (order_item_id)
                         WHERE i.order_id = :orderId AND r.status = 'HELD'
                           AND (r.payment_id IS DISTINCT FROM :paymentId

@@ -6,10 +6,11 @@ import static com.lms.backend.admin.common.AdminCommonRule.adminCountPage;
 import static com.lms.backend.admin.common.AdminPrivateValueRule.adminHidePrivateValue;
 import static com.lms.backend.shared.csv.SharedCSVWriter.sharedWriteCSVDownload;
 import static com.lms.backend.shared.log.SharedAuditAction.SHARED_AUDIT_ACTION_CSV_DOWNLOADED;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_INSTRUCTION_STATUS_PENDING;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +20,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +31,7 @@ import com.lms.backend.shared.database.ClientInstructionRepository;
 import com.lms.backend.shared.database.CustomerOrder;
 import com.lms.backend.shared.database.CustomerOrderRepository;
 import com.lms.backend.shared.database.DeliveryAssignmentHistoryRepository;
+import com.lms.backend.shared.database.DeliveryAssignmentHistory;
 import com.lms.backend.shared.database.DeliveryAttempt;
 import com.lms.backend.shared.database.DeliveryAttemptRepository;
 import com.lms.backend.shared.database.DeliveryPackage;
@@ -38,6 +41,7 @@ import com.lms.backend.shared.database.OrderDeliveryDetailRepository;
 import com.lms.backend.shared.database.OrderItem;
 import com.lms.backend.shared.database.OrderItemRepository;
 import com.lms.backend.shared.database.PackageCustodyEventRepository;
+import com.lms.backend.shared.database.PackageCustodyEvent;
 import com.lms.backend.shared.database.PaymentRepository;
 import com.lms.backend.shared.database.PickingAssignmentHistoryRepository;
 import com.lms.backend.shared.database.PickingTask;
@@ -49,6 +53,7 @@ import com.lms.backend.shared.error.SharedRuleException;
 import com.lms.backend.shared.log.SharedAuditLogWriter;
 import com.lms.backend.shared.login.SharedCurrentUserReader;
 import com.lms.backend.shared.value.SharedProofType;
+import com.lms.backend.shared.value.SharedOrderStatus;
 
 @Service
 public class AdminOrderService {
@@ -70,6 +75,7 @@ public class AdminOrderService {
     private final ShortageCaseRepository adminViewOrderShortageCaseRepository;
     private final SharedCurrentUserReader adminDownloadOrderCSVCurrentUserReader;
     private final SharedAuditLogWriter adminDownloadOrderCSVAuditLogWriter;
+    private final JdbcClient db;
 
     /**
      * What it does: Connects the order views to their shared tables and the CSV audit writer.
@@ -88,7 +94,7 @@ public class AdminOrderService {
             ClientInstructionRepository adminViewOrderClientInstructionRepository,
             ShortageCaseRepository adminViewOrderShortageCaseRepository,
             SharedCurrentUserReader adminDownloadOrderCSVCurrentUserReader,
-            SharedAuditLogWriter adminDownloadOrderCSVAuditLogWriter) {
+            SharedAuditLogWriter adminDownloadOrderCSVAuditLogWriter, JdbcClient db) {
         this.adminOrderRepository = adminOrderRepository;
         this.adminViewOrderDeliveryDetailRepository = adminViewOrderDeliveryDetailRepository;
         this.adminViewOrderItemRepository = adminViewOrderItemRepository;
@@ -104,6 +110,7 @@ public class AdminOrderService {
         this.adminViewOrderShortageCaseRepository = adminViewOrderShortageCaseRepository;
         this.adminDownloadOrderCSVCurrentUserReader = adminDownloadOrderCSVCurrentUserReader;
         this.adminDownloadOrderCSVAuditLogWriter = adminDownloadOrderCSVAuditLogWriter;
+        this.db = db;
     }
 
     // ===== SECTION 2: adminSearchOrder =====
@@ -182,10 +189,10 @@ public class AdminOrderService {
                 : ((DeliveryPackage) adminViewOrderPackageValues[0]).packageID;
         List<Object[]> adminViewOrderDeliveryAssignmentList = packageID == null ? List.of()
                 : adminViewOrderDeliveryAssignmentHistoryRepository.adminViewOrderDeliveryAssignments(packageID);
-        AdminViewOrderPackage adminViewOrderPackage = adminReadOrderPackage(adminViewOrderPackageValues,
-                adminViewOrderDeliveryAssignmentList);
         List<Object[]> adminViewOrderCustodyEventList = packageID == null ? List.of()
                 : adminViewOrderCustodyEventRepository.adminViewOrderCustodyEvents(packageID);
+        AdminViewOrderPackage adminViewOrderPackage = adminReadOrderPackage(adminViewOrderPackageValues, adminViewOrderOrder.orderStatus,
+                adminViewOrderCustodyEventList, adminViewOrderDeliveryAssignmentList);
         List<AdminViewOrderDeliveryAttemptRow> adminViewOrderDeliveryAttemptList = packageID == null ? List.of()
                 : adminViewOrderDeliveryAttemptRepository.adminViewOrderDeliveryAttempts(packageID,
                         SharedProofType.PHOTO.name(), SharedProofType.SIGNATURE.name())
@@ -204,14 +211,18 @@ public class AdminOrderService {
                 adminViewOrderPaymentList, adminViewOrderRefundList, adminViewOrderPickingTask,
                 adminViewOrderPickingAssignmentList, adminViewOrderCustodyEventList, adminViewOrderDeliveryAttemptList,
                 adminViewOrderClientInstructionList, adminViewOrderShortageCaseValuesList,
-                adminViewOrderDeliveryAssignmentList);
+                adminViewOrderDeliveryAssignmentList, adminStatusTimeline(orderID));
+        boolean deliveredWithoutProof = "DELIVERED".equals(adminViewOrderOrder.orderStatus)
+                && adminViewOrderDeliveryAttemptList.stream().filter(attempt -> "DELIVERED".equals(attempt.outcome()))
+                .findFirst().map(attempt -> attempt.adminViewOrderDeliveryAttemptPhotoProofCount() == 0
+                        && attempt.adminViewOrderDeliveryAttemptSignatureProofCount() == 0).orElse(true);
         return new AdminViewOrderResponse(orderID, adminViewOrderOrder.orderReference, adminViewOrderOrder.clientUserID,
                 adminViewOrderClientUsername, adminViewOrderOrder.orderStatus, adminViewOrderOrder.createdTime,
                 adminViewOrderOrder.paymentDeadline, adminViewOrderOrder.totalAmount,
                 adminViewOrderDeliveryDetailList.size(), adminViewOrderItemList, adminViewOrderPaymentList,
                 adminViewOrderRefundList, adminViewOrderPickingTask, adminViewOrderPickingAssignmentList,
                 adminViewOrderPackage, adminViewOrderDeliveryAttemptList, adminViewOrderClientInstructionList,
-                adminViewOrderShortageCaseList, adminViewOrderTimelineList);
+                adminViewOrderShortageCaseList, adminViewOrderTimelineList, adminBrokenItems(orderID), deliveredWithoutProof);
     }
 
     // ===== SECTION 4: adminDownloadOrderCSV =====
@@ -239,7 +250,9 @@ public class AdminOrderService {
                         adminDownloadOrderCSVRow.totalAmount(),
                         adminDownloadOrderCSVRow.adminSearchOrderLatestPaymentStatus(),
                         adminDownloadOrderCSVRow.adminSearchOrderLatestRefundStatus(),
-                        adminDownloadOrderCSVRow.adminSearchOrderHasOpenCase())).toList();
+                         adminDownloadOrderCSVRow.adminSearchOrderHasOpenCase(), adminDownloadOrderCSVRow.packageID(),
+                         adminDownloadOrderCSVRow.adminSearchOrderDeliveryWorkerUsername(),
+                         adminDownloadOrderCSVRow.adminSearchOrderIsWaitingForDeliveryWorker())).toList();
 
         // Keep the search filters in the audit entry, with free-form text masked.
         Map<String, Object> adminDownloadOrderCSVFilterMap = new LinkedHashMap<>();
@@ -268,7 +281,8 @@ public class AdminOrderService {
         return sharedWriteCSVDownload(List.of("orderID", "orderReference", "clientUserID",
                 "adminSearchOrderClientUsername", "orderStatus", "createdTime", "paymentDeadline", "totalAmount",
                 "adminSearchOrderLatestPaymentStatus", "adminSearchOrderLatestRefundStatus",
-                "adminSearchOrderHasOpenCase"), adminDownloadOrderCSVRowList, "admin-orders", Instant.now(),
+                 "adminSearchOrderHasOpenCase", "packageID", "adminSearchOrderDeliveryWorkerUsername",
+                 "adminSearchOrderIsWaitingForDeliveryWorker"), adminDownloadOrderCSVRowList, "admin-orders", Instant.now(),
                 adminDownloadOrderCSVLimitMessage);
     }
 
@@ -296,8 +310,7 @@ public class AdminOrderService {
         // How to use: Role owners write these tables. The test tools currently provide synthetic rows.
         return adminOrderRepository.adminSearchOrder(adminReadOrderPageKeywordText, adminReadOrderPageStatusText,
                 adminReadOrderPageCreatedFromTime, adminReadOrderPageCreatedToTime,
-                List.of(AdminShortageCaseStatus.OPEN.name(), AdminShortageCaseStatus.WAITING_RESTOCK.name()),
-                SHARED_INSTRUCTION_STATUS_PENDING, adminReadOrderPageRequest);
+                List.of(AdminShortageCaseStatus.OPEN.name(), AdminShortageCaseStatus.WAITING_RESTOCK.name()), adminReadOrderPageRequest);
     }
 
     /**
@@ -321,7 +334,10 @@ public class AdminOrderService {
     private AdminViewOrderPickingTask adminReadOrderPickingTask(PickingTask adminReadOrderPickingTaskRow) {
         return new AdminViewOrderPickingTask(adminReadOrderPickingTaskRow.pickingTaskID,
                 adminReadOrderPickingTaskRow.taskStatus, adminReadOrderPickingTaskRow.startTime,
-                adminReadOrderPickingTaskRow.confirmPackingTime);
+                adminReadOrderPickingTaskRow.confirmPackingTime, adminReadOrderPickingTaskRow.failedTime,
+                adminReadOrderPickingTaskRow.failureReason, adminHidePrivateValue(adminReadOrderPickingTaskRow.failureNote),
+                adminReadOrderPickingTaskRow.failedByUserID == null ? null
+                        : adminOrderRepository.adminViewOrderClientUsername(adminReadOrderPickingTaskRow.failedByUserID));
     }
 
     /**
@@ -329,18 +345,91 @@ public class AdminOrderService {
      * Input: The optional package with handler and its delivery assignments, newest first.
      * Output: The public package section, or null.
      */
-    private AdminViewOrderPackage adminReadOrderPackage(Object[] adminReadOrderPackageValues,
+    private AdminViewOrderPackage adminReadOrderPackage(Object[] adminReadOrderPackageValues, String status, List<Object[]> custody,
             List<Object[]> adminReadOrderPackageAssignmentList) {
         if (adminReadOrderPackageValues == null) {
             return null;
         }
         DeliveryPackage adminReadOrderPackageRow = (DeliveryPackage) adminReadOrderPackageValues[0];
+        if (adminReadOrderPackageRow.emptiedTime != null) return null;
         String adminReadOrderPackageHandler = (String) adminReadOrderPackageValues[1];
-        String adminReadOrderPackageResponsibleWorker = adminReadOrderPackageAssignmentList.isEmpty()
-                ? adminReadOrderPackageHandler : (String) adminReadOrderPackageAssignmentList.getFirst()[2];
+        String assigned = (String) adminReadOrderPackageValues[2];
+        boolean canChange = "WAREHOUSE".equals(adminReadOrderPackageRow.custodyStatus)
+                && ("READY_FOR_PICKUP".equals(status) || "READY_FOR_REDELIVERY".equals(status));
+        String responsible = assigned;
+        if ("DELIVERY".equals(adminReadOrderPackageRow.custodyStatus)) {
+            Instant lastPickup = custody.stream().map(values -> (PackageCustodyEvent) values[0])
+                    .filter(event -> "PICKED_UP".equals(event.eventType)).map(event -> event.eventTime)
+                    .max(Instant::compareTo).orElse(Instant.MIN);
+            responsible = adminReadOrderPackageAssignmentList.stream().filter(values -> {
+                var change = (DeliveryAssignmentHistory) values[0];
+                return "REASSIGNED_WHILE_HELD".equals(change.assignmentKind) && !change.assignedTime.isBefore(lastPickup);
+            }).map(values -> (String) values[2]).findFirst().orElse(adminReadOrderPackageHandler);
+        }
         return new AdminViewOrderPackage(adminReadOrderPackageRow.packageID, adminReadOrderPackageRow.packageQRCode,
                 adminReadOrderPackageRow.custodyStatus, adminReadOrderPackageRow.currentHandlerUserID,
-                adminReadOrderPackageHandler, adminReadOrderPackageResponsibleWorker);
+                 adminReadOrderPackageHandler, responsible, adminReadOrderPackageRow.assignedDeliveryUserID,
+                 assigned, adminReadOrderPackageRow.assignedTime, canChange && assigned == null, canChange);
+    }
+
+    private List<AdminViewOrderBrokenItemRow> adminBrokenItems(long orderID) {
+        return db.sql("""
+                SELECT movement.movement_id, product.sku, product.name, movement.units,
+                       movement.reason_code, movement.note, movement.event_time, actor.username
+                FROM stock_movement movement JOIN product USING (product_id)
+                LEFT JOIN app_user actor ON actor.user_id = movement.actor_user_id
+                WHERE movement.order_id = :order AND movement.movement_type = 'BROKEN'
+                ORDER BY movement.event_time DESC, movement.movement_id DESC
+                """).param("order", orderID).query((row, ignored) -> new AdminViewOrderBrokenItemRow(row.getLong(1),
+                        row.getString(2), row.getString(3), row.getInt(4), row.getString(5),
+                        adminHidePrivateValue(row.getString(6)), row.getObject(7, OffsetDateTime.class).toInstant(),
+                        row.getString(8))).list();
+    }
+
+    private List<AdminViewOrderTimelineRow> adminStatusTimeline(long orderID) {
+        List<AdminViewOrderTimelineRow> rows = new ArrayList<>(db.sql("""
+                SELECT audit.event_time, audit.action, audit.new_value->>'oldStatus', audit.new_value->>'newStatus',
+                       audit.new_value->>'reason', actor.username
+                FROM audit_log audit LEFT JOIN app_user actor ON actor.user_id = audit.actor_user_id
+                WHERE audit.target_type = 'ORDER' AND audit.target_id = :order
+                  AND audit.action IN ('PICKING_CANCELLED', 'ORDER_STATUS_CHANGED')
+                ORDER BY audit.audit_id
+                """).param("order", Long.toString(orderID)).query((row, ignored) -> {
+                    boolean statusChange = "ORDER_STATUS_CHANGED".equals(row.getString(2));
+                    String reason = adminHidePrivateValue(row.getString(5));
+                    String message = statusChange ? "Status changed from " + statusLabel(row.getString(3))
+                            + " to " + statusLabel(row.getString(4)) + ". Reason: " + reason + "."
+                            : "Picking cancelled: " + adminPickingFailureLabel(reason) + ".";
+                    return new AdminViewOrderTimelineRow(row.getObject(1, OffsetDateTime.class).toInstant(),
+                            statusChange ? "STATUS_CHANGED" : "PICKING_FAILED", message, row.getString(6));
+                }).list());
+        rows.addAll(db.sql("""
+                SELECT receipt.received_at, actor.username,
+                       EXISTS (SELECT 1 FROM delivery_return_line line WHERE line.return_id = receipt.return_id
+                               AND line.unavailable_quantity > 0) AS unavailable
+                FROM delivery_return_receipt receipt JOIN delivery_package package USING (package_id)
+                LEFT JOIN app_user actor ON actor.user_id = receipt.received_by_user_id
+                WHERE package.order_id = :order AND receipt.status = 'RECEIVED' AND receipt.check_result IS NOT NULL
+                  AND receipt.received_at IS NOT NULL
+                ORDER BY receipt.return_id
+                """).param("order", orderID).query((row, ignored) -> new AdminViewOrderTimelineRow(
+                        row.getObject(1, OffsetDateTime.class).toInstant(), "RETURN_CHECKED",
+                        row.getBoolean(3) ? "Return checked: items broken or missing." : "Return checked: all items good.",
+                        row.getString(2))).list());
+        return rows;
+    }
+
+    private String statusLabel(String status) {
+        return status == null ? "—" : AdminOrderStatusService.label(SharedOrderStatus.valueOf(status));
+    }
+
+    private String adminPickingFailureLabel(String reason) {
+        return switch (reason == null ? "" : reason) {
+            case "ITEMS_DAMAGED" -> "Items damaged";
+            case "ITEMS_MISSING" -> "Items missing";
+            case "OTHER" -> "Other";
+            default -> reason == null ? "—" : reason;
+        };
     }
 
     /**

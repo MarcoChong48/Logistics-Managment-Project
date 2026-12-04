@@ -7,7 +7,9 @@
 - `01_create_tables.sql`: 25 related PostgreSQL tables, PKs, FKs, constraints, indexes. All 25 tables are in the `public` schema. Meant for a **new/empty** PostgreSQL database.
 - `02_sample_data.sql`: optional fictional product/stock data for local testing; **never auto-applied**.
 - `03_admin_changes.sql`, `04_client_order_idempotency.sql`, and `06_client_notification_event_key.sql` extend the baseline. `05_client_stripe_sandbox.sql` is optional for the isolated Stripe sandbox.
-- `../compose.yaml` mounts `01`, `03`, `04`, `06`, and `08` for new volumes. The Delivery overlay applies `07` before backend startup. See the [integration handoff](../docs/integration/README.md#databases) for clean and existing databases.
+- `07_delivery_changes.sql` adds Delivery returns and command history. `08_warehouse_picking_commands.sql` adds Warehouse picking command replay.
+- `09_whole_system_changes.sql` adds Warehouse command replay and test payment tables, extends the package, picking, return and stock records, and updates existing delivery state. It can run again after `07` and `08`.
+- `../compose.yaml` initializes new volumes in the order **01, 03, 04, 06, 07, 08, 09**. The Delivery overlay runs `07`, `08` and `09` before backend startup. The full schema has **35 tables**, or **37** with optional `05`. See the [integration handoff](../docs/integration/README.md#databases) for clean and existing databases.
 
 ## Table mapping from the original ERD
 
@@ -137,7 +139,7 @@ Record the migration in the team’s operations log. The script creates the new 
 
 ## Stripe Sandbox foundation
 
-`05_client_stripe_sandbox.sql` adds a checkout-to-Session mapping and a durable webhook inbox keyed by event ID. It preserves existing order, payment, reservation and refund rows. The foundation requires `05` only when Stripe is enabled. For an isolated Stripe test database, apply `01`, `03`, `04`, `05`, then `06` with `psql -v ON_ERROR_STOP=1`. The resulting schema contains 30 tables. Normal Compose initialization skips `05`.
+`05_client_stripe_sandbox.sql` adds a checkout-to-Session mapping and a durable webhook inbox keyed by event ID. It preserves existing order, payment, reservation and refund rows. The foundation requires `05` only when Stripe is enabled. For an isolated full-stack Stripe test database, apply `01`, `03`, `04`, `05`, `06`, `07`, `08` and `09` with `psql -v ON_ERROR_STOP=1`. The resulting schema contains 37 tables. Normal Compose initialization skips `05`.
 
 For an already-initialized isolated Stripe database, verify the server, confirm `04` is present, and check both `public.client_stripe_checkout` and `public.client_stripe_event` before applying `05`. If both are present, skip `05`. If only one is present, inspect the schema before proceeding. The migration adds no backfill and runs in one transaction. If any statement fails, PostgreSQL rolls back the entire migration when the `psql` session exits.
 
@@ -147,4 +149,4 @@ For application rollback, disable Stripe and retain both tables. If any sessions
 
 `06_client_notification_event_key.sql` adds nullable `notification.source_event_id` and enforces uniqueness on `(order_id, type, source_event_id)` for keyed events. Legacy rows keep their existing data and read flags, including rows without an order or durable event identity. The migration adds no table or backfill. With Stripe disabled, startup and the list, count and mark-read APIs can operate on the original columns. Apply `06` before enabling any notification writer, including future Delivery writers with Stripe disabled. Event writes require the unique index to handle repeated and concurrent events.
 
-Fresh local Compose volumes run `01`, `03`, `04` and `06` during initialization. For an existing database, verify the target and obtain approval before applying `06` once with `psql -v ON_ERROR_STOP=1`. Confirm that `notification` exists. If both `source_event_id` and `uq_notification_order_event` already exist, verify their definitions and skip the migration. If only one exists, inspect the schema before proceeding. If neither exists, apply the script. Migration `05` is optional and independent. A repeat application fails without changing the existing data or index. For application rollback, retain the additive column and index so future retries can still deduplicate. No existing database or volume needs to be recreated.
+Fresh local Compose volumes apply `06` during initialization. For an existing database, verify the target and obtain approval before applying `06` once with `psql -v ON_ERROR_STOP=1`. Confirm that `notification` exists. If both `source_event_id` and `uq_notification_order_event` already exist, verify their definitions and skip the migration. If only one exists, inspect the schema before proceeding. If neither exists, apply the script. Migration `05` is optional and independent. A repeat application fails without changing the existing data or index. For application rollback, retain the additive column and index so future retries can still deduplicate. No existing database or volume needs to be recreated.

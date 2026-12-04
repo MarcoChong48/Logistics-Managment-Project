@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.lms.backend.shared.error.SharedRuleException;
+import com.lms.backend.shared.fulfillment.PackageAssignments;
 import com.lms.backend.shared.login.SharedCurrentUser;
 import com.lms.backend.shared.value.SharedUserRole;
 
@@ -28,10 +29,13 @@ public class DeliveryWorkspaceService {
     private static final Set<String> IN_TRANSIT = Set.of("SHIPPED", "OUT_FOR_DELIVERY");
     private final JdbcTemplate database;
     private final DeliveryFullWorkspaceData full;
+    private final PackageAssignments assignments;
 
-    DeliveryWorkspaceService(JdbcTemplate database, ObjectProvider<DeliveryFullWorkspaceData> fullMode) {
+    DeliveryWorkspaceService(JdbcTemplate database, ObjectProvider<DeliveryFullWorkspaceData> fullMode,
+            PackageAssignments assignments) {
         this.database = database;
         this.full = fullMode.getIfAvailable();
+        this.assignments = assignments;
     }
 
     @Transactional
@@ -41,26 +45,26 @@ public class DeliveryWorkspaceService {
                     "This page is for Delivery Workers.");
         }
         long workerId = user.userID();
-        if (full != null) full.refreshAssignments();
-        var pickupLists = pickupLists(workerId);
+        assignments.lock();
+        assignments.refreshWaiting();
+        var toCollect = toCollect(workerId);
         var tasks = activeTasks(workerId);
         var attempts = attempts(workerId, user.username());
         var returns = full == null ? List.<Map<String,Object>>of() : full.returns(workerId);
-        var reviews = full == null ? List.<Map<String,Object>>of() : full.reviews(workerId, pickupLists, returns);
+        var reviews = full == null ? List.<Map<String,Object>>of() : full.reviews(workerId);
         boolean enabled = full != null;
         return fields(
                 "user", fields("id", Long.toString(workerId), "username", user.username(),
                         "displayName", user.username(), "role", user.role().name()),
                 "mode", "integration",
                 "capabilities", fields("pickup", enabled, "attempts", enabled, "returns", enabled, "proofs", enabled),
-                "stats", stats(workerId, tasks, pickupLists),
-                "pickupLists", pickupLists, "tasks", tasks, "attempts", attempts,
+                "stats", stats(workerId, tasks, toCollect),
+                "toCollect", toCollect, "tasks", tasks, "attempts", attempts,
                 "returns", returns, "notifications", notifications(workerId),
                 "reviews", reviews, "reviewQueue", reviews,
                 "retainedSummaries", enabled ? full.retained(workerId) : List.of(),
                 "decisions", DeliveryDecisions.items(enabled),
-                "settings", fields("photoLimitBytes", 5242880, "staleClaimMinutes", 30,
-                        "reviewFailureCount", 2, "reminderDays", 3, "finalReviewDays", 7),
+                "settings", fields("photoLimitBytes", 5242880, "reviewFailureCount", 2),
                 "storageHealth", enabled ? full.storageHealth() : null,
                 "integrations", List.of(
                         fields("id", "auth", "name", "Shared sign-in", "status", "CONNECTED",
@@ -68,53 +72,28 @@ public class DeliveryWorkspaceService {
                         fields("id", "database", "name", "Shared PostgreSQL", "status", "CONNECTED",
                                 "detail", enabled ? "Delivery saves its workflow in the shared tables."
                                         : "This workspace reads your records from the shared database."),
-                        fields("id", "workflow", "name", "Warehouse, Client and Admin handoffs", "status", "PLACE_HOLDER",
-                                "detail", enabled ? "Place holder: connect the handoff through the responsible role."
-                                        : "Place holder: full Delivery actions use the local extension.")));
+                        fields("id", "workflow", "name", "Warehouse, Client and Admin handoffs", "status", "CONNECTED",
+                                "detail", "Packing, collection, returns and customer notices use the shared order.")));
     }
 
-    private List<Map<String, Object>> pickupLists(long workerId) {
-        String assignment = full == null ? "NULL::bigint AS assigned, false AS stale"
-                : "assigned_to_delivery_user_id AS assigned, claimed_by_delivery_user_id IS NOT NULL "
-                    + "AND status <> 'CLOSED' AND COALESCE(delivery_last_activity_at, claimed_at) < now() - interval '30 minutes' AS stale";
-        String scope = full == null ? "" : " OR (status = 'OPEN' AND claimed_by_delivery_user_id IS NULL AND assigned_to_delivery_user_id = ?)";
+    private List<Map<String, Object>> toCollect(long workerId) {
         return database.query("""
-                SELECT pickup_list_id, list_qr_code, status, created_at,
-                       claimed_by_delivery_user_id, claimed_at, %s
-                FROM public.pickup_list
-                WHERE claimed_by_delivery_user_id = ?%s
-                ORDER BY created_at DESC, pickup_list_id
-                """.formatted(assignment, scope), (row, index) -> {
-            String status = row.getString("status");
-            // The shared database stores confirmed lists as OPEN with a claimant.
-            if ("OPEN".equals(status) && row.getString("claimed_by_delivery_user_id") != null) {
-                status = "CLAIMED";
-            }
-            return fields("id", row.getString("pickup_list_id"), "qrCode", row.getString("list_qr_code"),
-                    "status", status, "createdAt", time(row, "created_at"), "assignedTo", row.getString("assigned"),
-                    "claimedBy", row.getString("claimed_by_delivery_user_id"), "claimedAt", time(row, "claimed_at"),
-                    "stale", row.getBoolean("stale"), "packages", listPackages(row.getLong("pickup_list_id")));
-        }, full == null ? new Object[]{workerId} : new Object[]{workerId, workerId});
-    }
-
-    private List<Map<String, Object>> listPackages(long listId) {
-        return database.query("""
-                SELECT p.package_id, p.package_qr_code, orders.order_reference, orders.order_status,
-                       list_item.collection_outcome, list_item.cannot_collect_reason, %s AS hold_reason,
-                       (SELECT string_agg(item.quantity || ' × ' || product.name, ', ' ORDER BY item.order_item_id)
-                        FROM public.order_item item JOIN public.product product USING (product_id)
-                        WHERE item.order_id = orders.order_id) AS item_summary
-                FROM public.pickup_list_item list_item
-                JOIN public.delivery_package p USING (package_id)
-                JOIN public.customer_order orders ON orders.order_id = p.order_id
-                WHERE list_item.pickup_list_id = ?
-                ORDER BY p.package_id
-                """.formatted(full == null ? "NULL::text" : "p.delivery_hold_reason"), (row, index) -> fields(
-                "id", row.getString("package_id"), "qrCode", row.getString("package_qr_code"),
+                SELECT p.package_id, p.package_qr_code, o.order_reference, o.order_status, p.ready_since, p.assigned_at,
+                       item.units, item.summary
+                FROM delivery_package p JOIN customer_order o USING (order_id)
+                JOIN LATERAL (
+                    SELECT COALESCE(SUM(i.quantity), 0) AS units,
+                           string_agg(i.quantity || ' × ' || pr.name, ', ' ORDER BY i.order_item_id) AS summary
+                    FROM order_item i JOIN product pr USING (product_id) WHERE i.order_id = o.order_id
+                ) item ON true
+                WHERE p.assigned_delivery_user_id = ? AND p.custody_status = 'WAREHOUSE' AND p.emptied_at IS NULL
+                  AND o.order_status IN ('READY_FOR_PICKUP','READY_FOR_REDELIVERY')
+                ORDER BY p.ready_since NULLS LAST, p.package_id
+                """, (row, index) -> fields("id", row.getString("package_id"), "qrCode", row.getString("package_qr_code"),
                 "orderReference", row.getString("order_reference"), "status", row.getString("order_status"),
-                "itemSummary", row.getString("item_summary"),
-                "collectionOutcome", row.getString("collection_outcome"),
-                "cannotCollectReason", row.getString("cannot_collect_reason"), "holdReason", row.getString("hold_reason")), listId);
+                "itemCount", row.getLong("units"), "itemSummary", row.getString("summary"),
+                "isRedelivery", "READY_FOR_REDELIVERY".equals(row.getString("order_status")),
+                "readyAt", time(row, "ready_since"), "assignedAt", time(row, "assigned_at")), workerId);
     }
 
     private List<Map<String, Object>> activeTasks(long workerId) {
@@ -134,13 +113,14 @@ public class DeliveryWorkspaceService {
                             ELSE NULL END AS active_attempt_id,
                        (SELECT COUNT(*) FROM public.delivery_attempt previous
                         WHERE previous.package_id = p.package_id)%s AS attempt_count,
-                       COALESCE(return_event.event_type = 'RETURN_REQUESTED', false) AS return_pending,
+                       pickup.event_time AS collected_at,
                        p.current_handler_user_id = COALESCE(assigned.new_worker_user_id, p.current_handler_user_id) AS responsible
                 FROM public.delivery_package p
                 JOIN public.customer_order orders ON orders.order_id = p.order_id
                 LEFT JOIN LATERAL (
                     SELECT new_worker_user_id FROM public.delivery_assignment_history
-                    WHERE package_id = p.package_id AND assigned_at >= COALESCE((
+                    WHERE package_id = p.package_id AND assignment_kind = 'REASSIGNED_WHILE_HELD'
+                      AND assigned_at >= COALESCE((
                         SELECT MAX(event_time) FROM public.package_custody_event
                         WHERE package_id=p.package_id AND event_type='PICKED_UP'
                     ), '-infinity'::timestamptz)
@@ -159,17 +139,16 @@ public class DeliveryWorkspaceService {
                     ORDER BY version_no DESC, delivery_detail_id DESC LIMIT 1
                 ) details ON true
                 LEFT JOIN LATERAL (
-                    SELECT event_type FROM public.package_custody_event
-                    WHERE package_id = p.package_id AND event_type IN ('PICKED_UP', 'RETURN_REQUESTED', 'RETURN_RECEIVED')
+                    SELECT event_time FROM public.package_custody_event
+                    WHERE package_id = p.package_id AND event_type = 'PICKED_UP'
                     ORDER BY event_time DESC, custody_event_id DESC LIMIT 1
-                ) return_event ON true
+                ) pickup ON true
                 WHERE p.current_handler_user_id = ? AND p.custody_status = 'DELIVERY'
                   AND orders.order_status IN ('SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERY_FAILED')
                 ORDER BY p.package_id
                 """.formatted(retainedCount, snapshot, snapshot), (row, index) -> {
             String status = row.getString("order_status");
-            boolean pending = row.getBoolean("return_pending");
-            boolean actionAllowed = full != null && row.getBoolean("responsible") && !pending;
+            boolean actionAllowed = full != null && row.getBoolean("responsible");
             String attempt = row.getString("active_attempt_id");
             boolean record = actionAllowed && attempt != null && "OUT_FOR_DELIVERY".equals(status);
             return fields(
@@ -178,9 +157,9 @@ public class DeliveryWorkspaceService {
                     "custody", row.getString("custody_status"), "recipientName", row.getString("recipient_name"),
                     "phone", row.getString("phone"), "address", row.getString("address_text"),
                     "products", orderProducts(row.getLong("order_id")), "attemptCount", row.getInt("attempt_count"),
-                    "activeAttemptId", attempt, "returnPending", pending,
+                    "activeAttemptId", attempt, "collectedAt", time(row, "collected_at"),
                     "canStart", actionAllowed && "SHIPPED".equals(status), "canDeliver", record, "canFail", record,
-                    "canReturn", actionAllowed && Set.of("SHIPPED", "DELIVERY_FAILED").contains(status));
+                    "canReturn", full != null && Set.of("SHIPPED", "DELIVERY_FAILED").contains(status));
         }, workerId);
     }
 
@@ -221,7 +200,8 @@ public class DeliveryWorkspaceService {
                         AND p.custody_status='DELIVERY'
                         AND proof.proof_reference LIKE 'delivery/%'
                         AND NOT EXISTS (SELECT 1 FROM delivery_assignment_history h
-                            WHERE h.package_id=p.package_id AND h.assigned_at>=attempt.start_time
+                            WHERE h.package_id=p.package_id AND h.assignment_kind = 'REASSIGNED_WHILE_HELD'
+                              AND h.assigned_at>=attempt.start_time
                               AND h.new_worker_user_id<>attempt.delivery_worker_user_id)) AS active
                 FROM public.delivery_proof proof
                 JOIN public.delivery_attempt attempt USING (delivery_attempt_id)
@@ -245,7 +225,7 @@ public class DeliveryWorkspaceService {
                 "read", row.getBoolean("is_read")), workerId);
     }
 
-    private Map<String, Object> stats(long workerId, List<Map<String, Object>> tasks, List<Map<String, Object>> lists) {
+    private Map<String, Object> stats(long workerId, List<Map<String, Object>> tasks, List<Map<String, Object>> toCollect) {
         OffsetDateTime today = LocalDate.now(HONG_KONG).atStartOfDay(HONG_KONG).toOffsetDateTime();
         int deliveredToday = Objects.requireNonNull(database.queryForObject("""
                 SELECT COUNT(*) FROM public.delivery_attempt
@@ -254,9 +234,11 @@ public class DeliveryWorkspaceService {
         int failedAttempts = Objects.requireNonNull(database.queryForObject("""
                 SELECT COUNT(*) FROM public.delivery_attempt WHERE delivery_worker_user_id = ? AND outcome = 'FAILED'
                 """, Integer.class, workerId));
-        return fields("readyLists", lists.stream().filter(list -> "OPEN".equals(list.get("status"))).count(), "inTransit", tasks.stream().filter(t -> IN_TRANSIT.contains(t.get("status"))).count(),
-                "deliveredToday", deliveredToday,
-                "pendingReturns", tasks.stream().filter(t -> Boolean.TRUE.equals(t.get("returnPending"))).count(),
+        int pendingReturns = Objects.requireNonNull(database.queryForObject("""
+                SELECT COUNT(*) FROM delivery_return_receipt WHERE reported_by_user_id = ? AND status = 'AWAITING_WAREHOUSE'
+                """, Integer.class, workerId));
+        return fields("toCollect", toCollect.size(), "inTransit", tasks.stream().filter(t -> IN_TRANSIT.contains(t.get("status"))).count(),
+                "deliveredToday", deliveredToday, "pendingReturns", pendingReturns,
                 "failedAttempts", failedAttempts);
     }
 

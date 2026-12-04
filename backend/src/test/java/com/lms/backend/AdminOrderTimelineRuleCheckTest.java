@@ -37,13 +37,13 @@ class AdminOrderTimelineRuleCheckTest {
         adminCheckOrderTimelineDatesSecondVersion.versionNo = 2;
         adminCheckOrderTimelineDatesSecondVersion.createdTime = Instant.parse("2026-11-19T09:00:00Z");
         AdminViewOrderPickingTask adminCheckOrderTimelineDatesTask =
-                new AdminViewOrderPickingTask(20L, "PENDING", null, null);
+                new AdminViewOrderPickingTask(20L, "PENDING", null, null, null, null, null, null);
 
         List<AdminViewOrderTimelineRow> adminCheckOrderTimelineDatesRowList = adminBuildOrderTimeline(
                 adminCheckOrderTimelineDatesOrder, "test_client",
                 List.of(adminCheckOrderTimelineDatesSecondVersion, adminCheckOrderTimelineDatesFirstVersion),
                 List.of(), List.of(), adminCheckOrderTimelineDatesTask, List.of(), List.of(),
-                List.of(), List.of(), List.of(), List.of());
+                List.of(), List.of(), List.of(), List.of(), List.of());
 
         assertEquals(List.of(
                 new AdminViewOrderTimelineRow(adminCheckOrderTimelineDatesOrder.createdTime,
@@ -71,7 +71,7 @@ class AdminOrderTimelineRuleCheckTest {
 
         List<AdminViewOrderTimelineRow> adminCheckOrderTimelineFailureRowList = adminBuildOrderTimeline(
                 adminCheckOrderTimelineFailureOrder, "test_client", List.of(), List.of(), List.of(), null, List.of(),
-                List.of(), List.of(adminCheckOrderTimelineFailureAttempt), List.of(), List.of(), List.of());
+                List.of(), List.of(adminCheckOrderTimelineFailureAttempt), List.of(), List.of(), List.of(), List.of());
 
         assertEquals(new AdminViewOrderTimelineRow(adminCheckOrderTimelineFailureAttempt.endTime(),
                 "ATTEMPT_ENDED", "Delivery attempt ended: Failed. Reason: Client not home.", null),

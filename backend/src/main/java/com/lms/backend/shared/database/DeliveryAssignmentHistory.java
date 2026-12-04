@@ -30,8 +30,11 @@ public class DeliveryAssignmentHistory {
     @Column(name = "new_worker_user_id", nullable = false)
     public Long newWorkerUserID;
 
-    @Column(name = "assigned_by_admin_id", nullable = false)
+    @Column(name = "assigned_by_admin_id")
     public Long assignedByAdminID;
+
+    @Column(name = "assignment_kind", nullable = false, length = 30)
+    public String assignmentKind = "REASSIGNED_WHILE_HELD";
 
     @Column(name = "assigned_at", nullable = false)
     public Instant assignedTime;

@@ -21,8 +21,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.lms.backend.shared.database.FulfillmentEligibility;
 import com.lms.backend.shared.error.SharedRuleException;
+import com.lms.backend.shared.fulfillment.ChangedOrderGuard;
+import com.lms.backend.shared.fulfillment.PackageAssignments;
+import com.lms.backend.shared.fulfillment.SharedStockLedger;
 import com.lms.backend.shared.log.SharedAuditLogWriter;
 import com.lms.backend.shared.login.SharedCurrentUserReader;
+import com.lms.backend.shared.notification.SharedNotificationType;
 import com.lms.backend.shared.value.SharedOrderStatus;
 import com.lms.backend.shared.value.SharedScanResult;
 
@@ -41,6 +45,10 @@ public class WarehousePickingService {
     private final SharedAuditLogWriter warehousePickingAuditLogWriter;
     private final FulfillmentEligibility eligibility;
     private final WarehousePickingCommands commands;
+    private final PackageAssignments assignments;
+    private final SharedStockLedger ledger;
+    private final WarehousePackingView packingView;
+    private final ChangedOrderGuard changed;
 
     /**
      * What it does: Receives the database, signed-in user reader and audit writer.
@@ -50,9 +58,14 @@ public class WarehousePickingService {
     public WarehousePickingService(JdbcClient warehousePickingDatabase,
             SharedCurrentUserReader warehousePickingCurrentUserReader,
             SharedAuditLogWriter warehousePickingAuditLogWriter, FulfillmentEligibility eligibility,
-            WarehousePickingCommands commands) {
+            WarehousePickingCommands commands, PackageAssignments assignments, SharedStockLedger ledger,
+            WarehousePackingView packingView, ChangedOrderGuard changed) {
         this.eligibility = eligibility;
         this.commands = commands;
+        this.assignments = assignments;
+        this.ledger = ledger;
+        this.packingView = packingView;
+        this.changed = changed;
         this.warehousePickingDatabase = warehousePickingDatabase;
         this.warehousePickingCurrentUserReader = warehousePickingCurrentUserReader;
         this.warehousePickingAuditLogWriter = warehousePickingAuditLogWriter;
@@ -68,7 +81,7 @@ public class WarehousePickingService {
     @Transactional(readOnly = true)
     public WarehouseViewPickingTaskResponse warehouseViewPickingTask(String orderReference) {
         Long userID = warehousePickingCurrentUserReader.sharedReadCurrentUser().userID();
-        WarehouseTaskState warehouseViewPickingTaskState = warehouseReadTaskState(orderReference, false);
+        WarehouseTaskState warehouseViewPickingTaskState = warehouseReadTaskState(orderReference, false, true);
         warehouseCheckCanView(warehouseViewPickingTaskState, userID);
         return warehouseBuildTaskResponse(warehouseViewPickingTaskState, userID);
     }
@@ -259,14 +272,21 @@ public class WarehousePickingService {
      */
     @Transactional
     public WarehouseRecordScanResponse warehouseConfirmPacking(String orderReference) {
+        assignments.lock();
         Long userID = warehousePickingCurrentUserReader.sharedReadCurrentUser().userID();
         WarehouseTaskState state = warehouseReadTaskState(orderReference, true);
-        if (warehouseIsOwnPacked(state, userID)) {
+        if (WarehousePackingView.WAITING.contains(state.orderStatus()) && warehouseIsOwnPacked(state, userID)) {
             return new WarehouseRecordScanResponse("PACKED", "Packing was already confirmed.",
                     warehouseBuildTaskResponse(state, userID));
         }
         if (!warehouseIsMineActive(state, userID)) {
             throw warehouseRefuseChange(state, userID);
+        }
+        PickedPackage existing = readPackage(state.orderID(), true);
+        if (existing != null && !existing.emptied()) {
+            changed.check(state.orderID(), "WAREHOUSE");
+            throw new SharedRuleException(HttpStatus.CONFLICT, "WAREHOUSE_PACKAGE_EXISTS",
+                    "Order " + state.orderReference() + " already has a package.");
         }
         requireEligiblePayment(state.orderID());
         List<WarehouseTaskLine> lineList = warehouseReadTaskLineList(state.orderID());
@@ -278,12 +298,6 @@ public class WarehousePickingService {
             throw new SharedRuleException(HttpStatus.CONFLICT, "WAREHOUSE_SHORTAGE_OPEN",
                     "A shortage case for this order is waiting for an Admin decision.");
         }
-        if (warehousePickingDatabase.sql("SELECT COUNT(*) FROM delivery_package WHERE order_id = :orderID")
-                .param("orderID", state.orderID()).query(Long.class).single() > 0) {
-            throw new SharedRuleException(HttpStatus.CONFLICT, "WAREHOUSE_PACKAGE_EXISTS",
-                    "Order " + state.orderReference() + " already has a package.");
-        }
-
         // Close the task and its assignment, then create the package Delivery collects.
         warehousePickingDatabase.sql("""
                 UPDATE picking_task SET task_status = :packed, confirm_packing_time = NOW()
@@ -293,12 +307,16 @@ public class WarehousePickingService {
         warehousePickingDatabase.sql("UPDATE picking_assignment_history SET ended_at = NOW() WHERE assignment_id = :id")
                 .param("id", state.openAssignmentID()).update();
         // Reservations stay HELD here. Delivery consumes them when the package is collected.
-        warehousePickingDatabase.sql("""
-                INSERT INTO delivery_package (order_id, package_qr_code, custody_status, current_handler_user_id)
-                VALUES (:orderID, :packageQRCode, :custodyStatus, NULL)
+        long packageId = warehousePickingDatabase.sql("""
+                INSERT INTO delivery_package (order_id, package_qr_code, custody_status)
+                VALUES (:orderID, :packageQRCode, :custodyStatus)
+                ON CONFLICT (order_id) DO UPDATE SET emptied_at = NULL, created_at = clock_timestamp(),
+                    custody_status = EXCLUDED.custody_status, current_handler_user_id = NULL, delivery_hold_reason = NULL
+                RETURNING package_id
                 """).param("orderID", state.orderID()).param("packageQRCode", state.orderReference() + "-PACKAGE")
-                .param("custodyStatus", SHARED_CUSTODY_STATUS_WAREHOUSE).update();
+                .param("custodyStatus", SHARED_CUSTODY_STATUS_WAREHOUSE).query(Long.class).single();
         warehouseSetOrderStatus(state.orderID(), SharedOrderStatus.READY_FOR_PICKUP);
+        assignments.assign(packageId, null, null);
 
         Map<String, Object> oldValue = new LinkedHashMap<>();
         oldValue.put("orderStatus", SharedOrderStatus.PICKING.name());
@@ -314,6 +332,129 @@ public class WarehousePickingService {
         return new WarehouseRecordScanResponse("PACKED", "Packing confirmed for order " + state.orderReference() + ".",
                 warehouseBuildTaskResponse(warehouseReadTaskState(orderReference, false), userID));
     }
+
+    @Transactional
+    public WarehouseRecordScanResponse warehouseCancelPicking(String reference, Map<String, Object> body) {
+        assignments.lock();
+        long user = warehousePickingCurrentUserReader.sharedReadCurrentUser().userID();
+        WarehouseTaskState state = warehouseReadTaskState(reference, true);
+        return commands.run(state.orderID(), user, WarehouseInputs.requestId(body.get("requestId")),
+                java.util.Arrays.asList("cancel", body.get("reason"), body.get("note"), body.get("lines")),
+                () -> cancelPicking(state, user, body));
+    }
+
+    private WarehouseRecordScanResponse cancelPicking(WarehouseTaskState state, long user, Map<String, Object> body) {
+        String reason = WarehouseInputs.text(body.get("reason"));
+        String note = WarehouseInputs.text(body.get("note"));
+        String reasonCode = switch (reason) {
+            case "ITEMS_DAMAGED" -> "BROKEN";
+            case "ITEMS_MISSING" -> "MISSING";
+            case "OTHER" -> "OTHER";
+            default -> throw new SharedRuleException(HttpStatus.BAD_REQUEST, "WAREHOUSE_CANCEL_REASON_INVALID",
+                    "Choose Items damaged, Items missing or Other.");
+        };
+        if ("OTHER".equals(reason) && (WarehouseInputs.characters(note) < 5 || WarehouseInputs.characters(note) > 600)) {
+            throw new SharedRuleException(HttpStatus.BAD_REQUEST, "WAREHOUSE_CANCEL_NOTE_INVALID", "Write a note of 5 to 600 characters.");
+        }
+        if ((body.get("note") != null && !(body.get("note") instanceof String)) || WarehouseInputs.characters(note) > 600) {
+            throw new SharedRuleException(HttpStatus.BAD_REQUEST, "WAREHOUSE_CANCEL_NOTE_INVALID", "Use at most 600 characters.");
+        }
+        PickedPackage parcel = readPackage(state.orderID(), true);
+        if ("PICKING".equals(state.orderStatus()) && !warehouseIsMineActive(state, user)) {
+            throw warehouseRefuseChange(state, user);
+        }
+        if (!canCancel(state, user, parcel)) {
+            changed.check(state.orderID(), "WAREHOUSE");
+            throw new SharedRuleException(HttpStatus.CONFLICT, "WAREHOUSE_CANCEL_NOT_ALLOWED",
+                    "Picking of order " + state.orderReference() + " can no longer be cancelled.");
+        }
+
+        var quantities = cancelQuantities(state, body);
+        if (!"OTHER".equals(reason) && quantities.isEmpty()) {
+            throw new SharedRuleException(HttpStatus.BAD_REQUEST, "WAREHOUSE_CANCEL_UNITS_INVALID",
+                    "Enter at least one damaged or missing unit.");
+        }
+        if (state.pickingTaskID() == null) warehouseCreatePendingTask(state.orderID());
+        warehousePickingDatabase.sql("""
+                UPDATE picking_task SET task_status = 'FAILED', failed_at = clock_timestamp(), failed_by_user_id = :user,
+                    failure_reason = :reason, failure_note = :note WHERE order_id = :order
+                """).param("user", user).param("reason", reason).param("note", note.isEmpty() ? null : note)
+                .param("order", state.orderID()).update();
+        if (state.openAssignmentID() != null) {
+            warehousePickingDatabase.sql("UPDATE picking_assignment_history SET ended_at = clock_timestamp() WHERE assignment_id = :id")
+                    .param("id", state.openAssignmentID()).update();
+        }
+
+        var allocations = quantities.stream().map(line -> ledger.lockReservations(line.item(), "HELD")).toList();
+        var skuUnits = new java.util.ArrayList<Map<String, Object>>();
+        for (int index = 0; index < quantities.size(); index++) {
+            CancelLine line = quantities.get(index);
+            var reservations = allocations.get(index);
+            int held = reservations.stream().mapToInt(SharedStockLedger.Reservation::units).sum();
+            int removedHold = Math.min(line.units(), held);
+            ledger.keepHeld(reservations, held - removedHold);
+            ledger.record(line.product(), state.orderID(), parcel == null || parcel.emptied() ? null : parcel.id(), null, user,
+                    "BROKEN", line.units(), -line.units(), -removedHold, reasonCode, note.isEmpty() ? null : note);
+            skuUnits.add(Map.of("sku", line.sku(), "units", line.units()));
+        }
+        if (parcel != null) assignments.clear(parcel.id());
+        warehouseSetOrderStatus(state.orderID(), SharedOrderStatus.PICKING_FAILED);
+        warehousePickingAuditLogWriter.sharedWriteAuditLog(user, "PICKING_CANCELLED", "ORDER", state.orderID().toString(), null,
+                WarehouseInputs.fields("orderReference", state.orderReference(), "reason", reason, "units", skuUnits,
+                        "note", com.lms.backend.admin.common.AdminPrivateValueRule.adminHidePrivateValue(note)));
+        assignments.notifyActive("ADMIN", state.orderID(), state.orderReference(), null, SharedNotificationType.ADMIN_PICKING_FAILED);
+        return new WarehouseRecordScanResponse("FAILED", "Picking of order " + state.orderReference()
+                + " is cancelled. An Admin refunds and cancels the order.",
+                warehouseBuildTaskResponse(warehouseReadTaskState(state.orderReference(), false), user));
+    }
+
+    private List<CancelLine> cancelQuantities(WarehouseTaskState state, Map<String, Object> body) {
+        var requested = new LinkedHashMap<Long, Integer>();
+        for (Object input : WarehouseInputs.lines(body)) {
+            if (input instanceof Map<?, ?> line) {
+                Long item = WarehouseInputs.id(line.get("orderItemID"));
+                if (requested.putIfAbsent(item, WarehouseInputs.units(line.get("units"))) != null) requested.put(item, -1);
+            } else {
+                requested.put(null, -1);
+            }
+        }
+        var orderLines = warehousePickingDatabase.sql("""
+                SELECT i.order_item_id, i.product_id, p.sku, i.quantity FROM order_item i
+                JOIN product p USING (product_id) WHERE i.order_id = :order ORDER BY i.product_id
+                """).param("order", state.orderID()).query((row, index) -> new CancelLine(row.getLong(1), row.getLong(2),
+                row.getString(3), row.getInt(4))).list();
+        var affected = new java.util.ArrayList<CancelLine>();
+        for (CancelLine line : orderLines) {
+            Integer units = requested.remove(line.item());
+            if (units == null) continue;
+            if (units < 0 || units > line.units()) {
+                throw new SharedRuleException(HttpStatus.BAD_REQUEST, "WAREHOUSE_CANCEL_UNITS_INVALID",
+                        "Enter 0 to " + line.units() + " units of " + line.sku() + ".");
+            }
+            if (units > 0) affected.add(new CancelLine(line.item(), line.product(), line.sku(), units));
+        }
+        if (!requested.isEmpty()) {
+            throw new SharedRuleException(HttpStatus.NOT_FOUND, "WAREHOUSE_ITEM_NOT_FOUND",
+                    "This item is not on order " + state.orderReference() + ".");
+        }
+        return affected;
+    }
+
+    private PickedPackage readPackage(long orderId, boolean lock) {
+        return warehousePickingDatabase.sql("""
+                SELECT package_id, custody_status, emptied_at IS NOT NULL FROM delivery_package WHERE order_id = :order
+                """ + (lock ? " FOR UPDATE" : "")).param("order", orderId).query((row, index) -> new PickedPackage(row.getLong(1),
+                row.getString(2), row.getBoolean(3))).optional().orElse(null);
+    }
+
+    private static boolean canCancel(WarehouseTaskState state, long user, PickedPackage parcel) {
+        if (parcel != null && !"WAREHOUSE".equals(parcel.custody())) return false;
+        return "READY_FOR_PICKING".equals(state.orderStatus()) || warehouseIsMineActive(state, user)
+                || (WarehousePackingView.WAITING.contains(state.orderStatus()) && parcel != null && !parcel.emptied());
+    }
+
+    private record PickedPackage(long id, String custody, boolean emptied) {}
+    private record CancelLine(long item, long product, String sku, int units) {}
 
     // ===== SECTION 6: TASK STATE =====
 
@@ -331,18 +472,26 @@ public class WarehousePickingService {
      * Output: The task state, or 404 when no order at the warehouse stage has this reference.
      */
     WarehouseTaskState warehouseReadTaskState(String orderReference, boolean lock) {
+        return warehouseReadTaskState(orderReference, lock, lock);
+    }
+
+    private WarehouseTaskState warehouseReadTaskState(String orderReference, boolean lock, boolean pickingAction) {
         String lockText = lock ? " FOR UPDATE" : "";
         Object[] order = warehousePickingDatabase.sql("""
                 SELECT order_id, order_reference, order_status FROM customer_order
-                WHERE order_reference = :orderReference AND order_status <> :awaitingPayment""" + lockText)
+                WHERE order_reference = :orderReference""" + lockText)
                 .param("orderReference", orderReference == null ? "" : orderReference.strip())
-                .param("awaitingPayment", SharedOrderStatus.AWAITING_PAYMENT.name())
                 .query((resultSet, rowNumber) -> new Object[] {resultSet.getLong(1), resultSet.getString(2),
                         resultSet.getString(3)})
                 .optional()
                 .orElseThrow(() -> new SharedRuleException(HttpStatus.NOT_FOUND, "WAREHOUSE_ORDER_NOT_FOUND",
                         "No order with ID " + warehouseQuoteScan(orderReference == null ? "" : orderReference) + "."));
         Long orderID = (Long) order[0];
+        if (SharedOrderStatus.AWAITING_PAYMENT.name().equals(order[2])) {
+            if (pickingAction) changed.check(orderID, "WAREHOUSE");
+            throw new SharedRuleException(HttpStatus.NOT_FOUND, "WAREHOUSE_ORDER_NOT_FOUND",
+                    "No order with ID " + warehouseQuoteScan(orderReference == null ? "" : orderReference) + ".");
+        }
         Object[] task = warehousePickingDatabase.sql("""
                 SELECT picking_task_id, task_status, start_time, confirm_packing_time FROM picking_task
                 WHERE order_id = :orderID""" + lockText)
@@ -404,8 +553,8 @@ public class WarehousePickingService {
      * Input: The task state and the worker's user ID.
      * Output: None for an available, own active or own packed task. Otherwise a 403 or 409 refusal.
      */
-    private static void warehouseCheckCanView(WarehouseTaskState state, Long userID) {
-        if (warehouseIsAvailable(state) || warehouseIsMineActive(state, userID) || warehouseIsOwnPacked(state, userID)) {
+    private void warehouseCheckCanView(WarehouseTaskState state, Long userID) {
+        if (warehouseIsAvailable(state) || warehouseIsMineActive(state, userID) || WarehousePackingView.readOnlyStatus(state.orderStatus())) {
             return;
         }
         throw warehouseRefuseChange(state, userID);
@@ -416,7 +565,8 @@ public class WarehousePickingService {
      * Input: The task state and the worker's user ID.
      * Output: The exception to throw.
      */
-    private static SharedRuleException warehouseRefuseChange(WarehouseTaskState state, Long userID) {
+    private SharedRuleException warehouseRefuseChange(WarehouseTaskState state, Long userID) {
+        changed.check(state.orderID(), "WAREHOUSE");
         if (state.openWorkerUserID() != null && !Objects.equals(state.openWorkerUserID(), userID)) {
             return new SharedRuleException(HttpStatus.FORBIDDEN, "WAREHOUSE_TASK_NOT_YOURS",
                     "Order " + state.orderReference() + " is being picked by another worker.");
@@ -441,7 +591,8 @@ public class WarehousePickingService {
                 state.shownWorkerUsername(), Objects.equals(state.openWorkerUserID(), userID)
                         || (state.openAssignmentID() == null && Objects.equals(state.lastWorkerUserID(), userID)),
                 warehouseIsAvailable(state) || isMineActive, isMineActive && isComplete && !hasOpenShortage,
-                hasOpenShortage, state.startTime(), state.confirmPackingTime(), lineList);
+                hasOpenShortage, state.startTime(), state.confirmPackingTime(), lineList,
+                canCancel(state, userID, readPackage(state.orderID(), false)), packingView.packing(state), packingView.failure(state));
     }
 
     private static boolean warehouseIsOwnPacked(WarehouseTaskState state, Long userID) {

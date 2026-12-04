@@ -36,9 +36,9 @@ public class AdminDashboardController {
     // ===== SECTION 3: GET /api/admin/menu-counters =====
 
     /**
-     * What it does: Reads the three work counts for the side menu.
+     * What it does: Reads the work counts for the side menu.
      * Input: None.
-     * Output: The open shortage, pending client request and unresolved refund counts.
+     * Output: The current work and unread notification counts.
      */
     @GetMapping("/menu-counters")
     public AdminViewMenuCounterResponse adminViewMenuCounter() {

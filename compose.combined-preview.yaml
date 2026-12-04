@@ -24,6 +24,7 @@ services:
       LMS_WAREHOUSE_PREVIEW_ENABLED: "true"
       LMS_DELIVERY_PREVIEW_ENABLED: "true"
       LMS_CLIENT_STRIPE_ENABLED: "false"
+      LMS_CLIENT_TEST_PAYMENTS_ENABLED: "true"
     volumes:
       - ./WholeSystemUI/.spring-preview:/lms-role-preview:ro
       - ./frontend/.spring-preview:/lms-admin-preview:ro

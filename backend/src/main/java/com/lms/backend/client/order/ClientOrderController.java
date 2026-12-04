@@ -18,13 +18,16 @@ public class ClientOrderController {
     private final ClientOrderReleaseService releases;
     private final ClientCheckoutService checkout;
     private final ObjectProvider<StripeSandboxCheckout> stripe;
+    private final ObjectProvider<ClientTestPaymentService> testPayments;
 
     public ClientOrderController(ClientOrderService orders, ClientOrderReleaseService releases,
-            ClientCheckoutService checkout, ObjectProvider<StripeSandboxCheckout> stripe) {
+            ClientCheckoutService checkout, ObjectProvider<StripeSandboxCheckout> stripe,
+            ObjectProvider<ClientTestPaymentService> testPayments) {
         this.orders = orders;
         this.releases = releases;
         this.checkout = checkout;
         this.stripe = stripe;
+        this.testPayments = testPayments;
     }
 
     @PostMapping("/api/client/orders")
@@ -42,8 +45,18 @@ public class ClientOrderController {
 
     @PostMapping("/api/client/orders/{orderReference}/checkout")
     public ClientCheckoutResponse startCheckout(@PathVariable("orderReference") String orderReference) {
+        var testProvider = testPayments.getIfAvailable();
+        if (testProvider != null) {
+            return testProvider.start(orderReference);
+        }
         var provider = stripe.getIfAvailable();
         return provider == null ? checkout.startCheckout(orderReference, amount -> { })
                 : provider.start(orderReference);
+    }
+
+    @PostMapping("/api/client/orders/{orderReference}/delivery-details")
+    public ClientOrderDetailsResponse.DeliveryDetails changeDeliveryDetails(@PathVariable String orderReference,
+            @RequestBody ClientOrderService.DeliveryDetailsInput input) {
+        return orders.changeDeliveryDetails(orderReference, input);
     }
 }

@@ -54,8 +54,8 @@ Test-only helper functions in `AdminTemporaryTestToolService.java` go with the p
 | 2 | `adminTemporaryCreateTestUser` insert overload and `adminTemporaryCreateSampleOrder` fixture builder through `SHIPPED`. |
 | 3 | `adminTemporaryCreateOldLogRow` fixture-writing overload and the profile-only call to retention cleanup. The ordinary scheduled retention stays. |
 | 4 | Test-tool protections for the super admin in `adminTemporarySetUserStatus` and `adminTemporaryExpireTemporaryPassword`. The live protections stay. |
-| 5 | `adminTemporaryCreateSampleOrder` additions, `adminTemporaryCreateSampleOrderRefund`, `adminTemporaryCreateSampleDeliveryAttempt` and `adminTemporaryCreateSampleRedelivery`. |
-| 7 | `adminTemporaryCheckFailedDeliveryCaseInput`, the additional `adminTemporaryCreateSampleOrder` overload, the `adminTemporaryCreateFailedDeliveryCase` helper overload, and `adminTemporaryConfirmSampleReturn`. |
+| 5 | `adminTemporaryCreateSampleOrder` additions, `adminTemporaryCreateSampleOrderRefund`, `adminTemporaryCreateSampleDeliveryAttempt` and the return fixture builder. |
+| 7 | `adminTemporaryCheckFailedDeliveryCaseInput`, the additional `adminTemporaryCreateSampleOrder` overload, and the helpers for the four failed-delivery stages. |
 | 8 | `adminTemporaryCheckRefundCaseAge`. |
 | 9 | `adminTemporaryCheckPrivacyAnswer`, the privacy marker list and the cleanup SQL in `adminTemporaryRemoveAllTestData`. |
 

@@ -70,9 +70,11 @@ public class ClientOrderService {
                     "Provide an Idempotency-Key of 1 to 128 letters, digits, dots, underscores, tildes or hyphens.");
         }
         SortedMap<Long, Integer> quantities = validateItems(request.items());
-        String recipient = requiredText(request.recipientName(), "Recipient name", 120);
-        String phone = requiredText(request.contactPhone(), "Contact phone", 40);
-        String address = requiredText(request.deliveryAddress(), "Hong Kong delivery address", 1000);
+        var details = validatedDetails(new DeliveryDetailsInput(request.recipientName(), request.contactPhone(),
+                request.deliveryAddress()));
+        String recipient = details.recipientName();
+        String phone = details.contactPhone();
+        String address = details.deliveryAddress();
 
         byte[] fingerprint = ClientOrderFingerprint.compute(quantities, recipient, phone, address);
         // Read in a separate statement after the key lock, so a waiter sees the winner's committed result.
@@ -161,6 +163,37 @@ public class ClientOrderService {
         }
         return quantities;
     }
+
+    @Transactional
+    public ClientOrderDetailsResponse.DeliveryDetails changeDeliveryDetails(String reference, DeliveryDetailsInput input) {
+        long clientId = currentUser.sharedReadCurrentUser().userID();
+        var order = orders.findByOrderReferenceAndClientUserID(reference, clientId)
+                .orElseThrow(() -> new SharedRuleException(HttpStatus.NOT_FOUND, "CLIENT_ORDER_NOT_FOUND",
+                        "Order was not found."));
+        if (!canChangeDeliveryDetails(order.orderStatus)) {
+            throw new SharedRuleException(HttpStatus.CONFLICT, "CLIENT_ORDER_DETAILS_LOCKED",
+                    "The delivery details of this order can no longer be changed.");
+        }
+        var details = validatedDetails(input);
+        return orderWrites.updateDeliveryDetail(order.orderID, details.recipientName(), details.contactPhone(),
+                details.deliveryAddress());
+    }
+
+    static boolean canChangeDeliveryDetails(String orderStatus) {
+        return switch (orderStatus) {
+            case "DELIVERY_FAILED", "AWAITING_WAREHOUSE", "READY_FOR_REDELIVERY" -> true;
+            default -> false;
+        };
+    }
+
+    private DeliveryDetailsInput validatedDetails(DeliveryDetailsInput request) {
+        String recipient = requiredText(request.recipientName(), "Recipient name", 120);
+        String phone = requiredText(request.contactPhone(), "Contact phone", 40);
+        String address = requiredText(request.deliveryAddress(), "Hong Kong delivery address", 1000);
+        return new DeliveryDetailsInput(recipient, phone, address);
+    }
+
+    public record DeliveryDetailsInput(String recipientName, String contactPhone, String deliveryAddress) {}
 
     private String requiredText(String input, String label, int maxLength) {
         if (input == null || input.isBlank()) {

@@ -26,8 +26,6 @@ import static com.lms.backend.shared.log.SharedSecurityEvent.SHARED_SECURITY_EVE
 import static com.lms.backend.shared.log.SharedSecurityEvent.SHARED_SECURITY_EVENT_ROLE_CHANGED;
 import static com.lms.backend.shared.log.SharedSecurityEvent.SHARED_SECURITY_EVENT_TEMPORARY_PASSWORD_ISSUED;
 import static com.lms.backend.shared.login.SharedLoginRule.SHARED_TEMPORARY_PASSWORD_VALID_HOURS;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_CUSTODY_STATUS_WAREHOUSE;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKUP_LIST_STATUS_CLOSED;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -48,6 +46,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -67,10 +66,10 @@ import com.lms.backend.shared.database.PickingAssignmentHistory;
 import com.lms.backend.shared.database.PickingAssignmentHistoryRepository;
 import com.lms.backend.shared.database.PickingTask;
 import com.lms.backend.shared.database.PickingTaskRepository;
-import com.lms.backend.shared.database.PickupListRepository;
 import com.lms.backend.shared.database.SecurityLogRepository;
 import com.lms.backend.shared.error.SharedMessageResponse;
 import com.lms.backend.shared.error.SharedRuleException;
+import com.lms.backend.shared.fulfillment.PackageAssignments;
 import com.lms.backend.shared.log.SharedAuditLogWriter;
 import com.lms.backend.shared.log.SharedSecurityLogWriter;
 import com.lms.backend.shared.login.SharedCurrentUser;
@@ -94,7 +93,8 @@ public class AdminUserService {
     private final PickingAssignmentHistoryRepository adminPreviewUserImpactPickingAssignmentRepository;
     private final PickingTaskRepository adminPreviewUserImpactPickingTaskRepository;
     private final CustomerOrderRepository adminPreviewUserImpactOrderRepository;
-    private final PickupListRepository adminPreviewUserImpactPickupListRepository;
+    private final JdbcClient db;
+    private final PackageAssignments assignments;
     private final DeliveryPackageRepository adminPreviewUserImpactPackageRepository;
     private final SecurityLogRepository adminSearchUserSecurityLogRepository;
     private final SharedCurrentUserReader adminUserCurrentUserReader;
@@ -114,7 +114,7 @@ public class AdminUserService {
             PickingAssignmentHistoryRepository adminPreviewUserImpactPickingAssignmentRepository,
             PickingTaskRepository adminPreviewUserImpactPickingTaskRepository,
             CustomerOrderRepository adminPreviewUserImpactOrderRepository,
-            PickupListRepository adminPreviewUserImpactPickupListRepository,
+            JdbcClient db, PackageAssignments assignments,
             DeliveryPackageRepository adminPreviewUserImpactPackageRepository,
             SecurityLogRepository adminSearchUserSecurityLogRepository,
             SharedCurrentUserReader adminUserCurrentUserReader,
@@ -127,7 +127,8 @@ public class AdminUserService {
         this.adminPreviewUserImpactPickingAssignmentRepository = adminPreviewUserImpactPickingAssignmentRepository;
         this.adminPreviewUserImpactPickingTaskRepository = adminPreviewUserImpactPickingTaskRepository;
         this.adminPreviewUserImpactOrderRepository = adminPreviewUserImpactOrderRepository;
-        this.adminPreviewUserImpactPickupListRepository = adminPreviewUserImpactPickupListRepository;
+        this.db = db;
+        this.assignments = assignments;
         this.adminPreviewUserImpactPackageRepository = adminPreviewUserImpactPackageRepository;
         this.adminSearchUserSecurityLogRepository = adminSearchUserSecurityLogRepository;
         this.adminUserCurrentUserReader = adminUserCurrentUserReader;
@@ -231,6 +232,7 @@ public class AdminUserService {
      */
     @Transactional
     public AdminCreateUserResponse adminCreateUser(AdminCreateUserRequest adminCreateUserRequest) {
+        assignments.lock();
         // Check the exact username and the four allowed roles before issuing a password.
         String username = adminCreateUserRequest.adminCreateUserUsername();
         if (!AdminUserRule.adminCheckUsernameRule(username)) {
@@ -276,6 +278,7 @@ public class AdminUserService {
         adminWriteUserAudit(userID, SHARED_AUDIT_ACTION_USER_CREATED, Map.of(),
                 Map.of("username", username, "role", role.name()));
         adminWriteUserSecurity(userID, SHARED_SECURITY_EVENT_TEMPORARY_PASSWORD_ISSUED);
+        refreshWaitingPackages();
         return new AdminCreateUserResponse(userID, username, role, adminCreateUserTemporaryPassword,
                 temporaryPasswordExpiryTime);
     }
@@ -349,6 +352,7 @@ public class AdminUserService {
         String adminChangeUserRoleReason = adminCheckReasonText(adminChangeUserRoleRequest.adminChangeUserRoleReason());
 
         // Take any shared Admin locks before an individual account lock.
+        assignments.lock();
         SharedUserRole role = adminReadObservedRole(userID);
         List<AppUser> adminChangeUserRoleAdminAccountList = adminLockAdminAccounts(role);
         AppUser adminChangeUserRoleAccount = adminReadUserForChange(userID, role);
@@ -372,8 +376,6 @@ public class AdminUserService {
             throw new SharedRuleException(HttpStatus.CONFLICT, "ADMIN_USER_HAS_ACTIVE_WORK",
                     "This user still has active work. Active picking tasks: "
                             + adminChangeUserRoleImpact.adminPreviewUserImpactActivePickingTaskCount()
-                            + ". Open pickup lists: "
-                            + adminChangeUserRoleImpact.adminPreviewUserImpactOpenPickupListCount()
                             + ". Held packages: " + adminChangeUserRoleImpact.adminPreviewUserImpactHeldPackageCount()
                             + ".");
         }
@@ -396,6 +398,7 @@ public class AdminUserService {
         adminWriteUserAudit(userID, SHARED_AUDIT_ACTION_USER_ROLE_CHANGED, Map.of("role", role.name()),
                 Map.of("role", adminChangeUserRoleNewRole.name(), "reason", adminChangeUserRoleReason));
         adminWriteUserSecurity(userID, SHARED_SECURITY_EVENT_ROLE_CHANGED);
+        refreshWaitingPackages();
         return new SharedMessageResponse("The role of " + adminChangeUserRoleAccount.username + " was changed from "
                 + role + " to " + adminChangeUserRoleNewRole + ". The user must log in again.");
     }
@@ -412,6 +415,7 @@ public class AdminUserService {
         String adminBanUserReason = adminCheckReasonText(adminBanUserRequest.adminBanUserReason());
 
         // A ban may remove an active Admin, so count the remaining Admins after taking their locks.
+        assignments.lock();
         SharedUserRole role = adminReadObservedRole(userID);
         List<AppUser> adminBanUserAdminAccountList = adminLockAdminAccounts(role);
         AppUser adminBanUserAccount = adminReadUserForChange(userID, role);
@@ -440,6 +444,7 @@ public class AdminUserService {
     @Transactional
     public SharedMessageResponse adminUnbanUser(Long userID, AdminUnbanUserRequest adminUnbanUserRequest) {
         String adminUnbanUserReason = adminCheckReasonText(adminUnbanUserRequest.adminUnbanUserReason());
+        assignments.lock();
         AppUser adminUnbanUserAccount = adminReadUserForChange(userID);
         adminCheckSuperAdminGuard(adminUnbanUserAccount, null, adminUserCurrentUserReader.sharedReadCurrentUser());
         if (adminUnbanUserAccount.accountStatus != SharedAccountStatus.BANNED) {
@@ -465,6 +470,7 @@ public class AdminUserService {
         String adminDeactivateUserReason = adminCheckReasonText(adminDeactivateUserRequest.adminDeactivateUserReason());
 
         // Only an active Admin is counted toward the last Admin requirement.
+        assignments.lock();
         SharedUserRole role = adminReadObservedRole(userID);
         List<AppUser> adminDeactivateUserAdminAccountList = adminLockAdminAccounts(role);
         AppUser adminDeactivateUserAccount = adminReadUserForChange(userID, role);
@@ -495,6 +501,7 @@ public class AdminUserService {
     public SharedMessageResponse adminReactivateUser(
             Long userID, AdminReactivateUserRequest adminReactivateUserRequest) {
         String adminReactivateUserReason = adminCheckReasonText(adminReactivateUserRequest.adminReactivateUserReason());
+        assignments.lock();
         AppUser adminReactivateUserAccount = adminReadUserForChange(userID);
         adminCheckSuperAdminGuard(adminReactivateUserAccount, null, adminUserCurrentUserReader.sharedReadCurrentUser());
         if (adminReactivateUserAccount.accountStatus != SharedAccountStatus.INACTIVE) {
@@ -516,6 +523,7 @@ public class AdminUserService {
      */
     @Transactional
     public SharedMessageResponse adminUnlockUser(Long userID) {
+        assignments.lock();
         AppUser adminUnlockUserAccount = adminReadUserForChange(userID);
         adminCheckSuperAdminGuard(adminUnlockUserAccount, null, adminUserCurrentUserReader.sharedReadCurrentUser());
         if (!AdminUserRule.adminCheckLockedNowRule(
@@ -536,6 +544,7 @@ public class AdminUserService {
         adminWriteUserAudit(userID, SHARED_AUDIT_ACTION_USER_UNLOCKED,
                 adminUnlockUserOldValueMap, adminUnlockUserNewValueMap);
         adminWriteUserSecurity(userID, SHARED_SECURITY_EVENT_ACCOUNT_UNLOCKED_BY_ADMIN);
+        refreshWaitingPackages();
         return new SharedMessageResponse("User " + adminUnlockUserAccount.username + " was unlocked.");
     }
 
@@ -989,25 +998,30 @@ public class AdminUserService {
     private AdminPreviewUserImpactResponse adminReadUserImpact(AppUser adminReadUserImpactAccount) {
         // PLACEHOLDER INPUT PI-08 and PI-05
         // From: Warehouse and Delivery.
-        // What: Picking assignments, pickup lists, packages and the provisional statuses.
+        // What: Picking assignments, packages and order statuses.
         // How to use: Read the same tables when those modules are connected. Temporary tools supply today's rows.
         Long userID = adminReadUserImpactAccount.userID;
         List<CustomerOrder> adminReadUserImpactPickingOrderList = adminFindPickingOrders(userID);
         List<CustomerOrder> adminReadUserImpactHeldOrderList = adminFindHeldOrders(userID);
-        long adminReadUserImpactOpenPickupListCount =
-                adminPreviewUserImpactPickupListRepository.countByClaimedByDeliveryWorkerIDAndStatusNot(
-                        userID, SHARED_PICKUP_LIST_STATUS_CLOSED);
+        List<WaitingWork> waiting = db.sql("""
+                SELECT orders.order_reference, COUNT(*) OVER () AS waiting_count
+                FROM delivery_package package JOIN customer_order orders USING (order_id)
+                WHERE package.assigned_delivery_user_id = :user AND package.custody_status = 'WAREHOUSE'
+                  AND package.emptied_at IS NULL AND orders.order_status IN ('READY_FOR_PICKUP', 'READY_FOR_REDELIVERY')
+                ORDER BY orders.order_reference LIMIT 10
+                """).param("user", userID)
+                .query((rows, ignored) -> new WaitingWork(rows.getString(1), rows.getLong(2))).list();
         long adminReadUserImpactOpenClientOrderCount =
                 adminPreviewUserImpactOrderRepository.countByClientUserIDAndOrderStatusNotIn(userID,
                         List.of(SharedOrderStatus.DELIVERED.name(), SharedOrderStatus.CANCELLED.name()));
         boolean adminReadUserImpactHasActiveWork = !adminReadUserImpactPickingOrderList.isEmpty()
-                || adminReadUserImpactOpenPickupListCount > 0
                 || !adminReadUserImpactHeldOrderList.isEmpty();
         return new AdminPreviewUserImpactResponse(
                 userID, adminReadUserImpactAccount.username, adminReadUserImpactAccount.role,
                 adminReadUserImpactPickingOrderList.size(),
                 adminFindImpactOrderReferences(adminReadUserImpactPickingOrderList),
-                adminReadUserImpactOpenPickupListCount, adminReadUserImpactHeldOrderList.size(),
+                waiting.isEmpty() ? 0 : waiting.getFirst().count(), waiting.stream().map(WaitingWork::orderReference).toList(),
+                adminReadUserImpactHeldOrderList.size(),
                 adminFindImpactOrderReferences(adminReadUserImpactHeldOrderList),
                 adminReadUserImpactOpenClientOrderCount,
                 adminReadUserImpactHasActiveWork);
@@ -1057,7 +1071,7 @@ public class AdminUserService {
      */
     private List<CustomerOrder> adminFindHeldOrders(Long currentHandlerUserID) {
         List<DeliveryPackage> adminFindHeldOrdersPackageList = adminPreviewUserImpactPackageRepository
-                .findByCurrentHandlerUserIDAndCustodyStatusNot(currentHandlerUserID, SHARED_CUSTODY_STATUS_WAREHOUSE);
+                .findByCurrentHandlerUserIDAndCustodyStatus(currentHandlerUserID, "DELIVERY");
         if (adminFindHeldOrdersPackageList.isEmpty()) {
             return List.of();
         }
@@ -1065,7 +1079,8 @@ public class AdminUserService {
                 .map(adminFindHeldOrdersPackage -> adminFindHeldOrdersPackage.orderID)
                 .toList();
         List<String> adminFindHeldOrdersStatusList = List.of(SharedOrderStatus.SHIPPED.name(),
-                SharedOrderStatus.OUT_FOR_DELIVERY.name(), SharedOrderStatus.DELIVERY_FAILED.name());
+                SharedOrderStatus.OUT_FOR_DELIVERY.name(), SharedOrderStatus.DELIVERY_FAILED.name(),
+                SharedOrderStatus.AWAITING_WAREHOUSE.name(), SharedOrderStatus.CANCELLED.name());
         return adminPreviewUserImpactOrderRepository.findAllById(adminFindHeldOrdersOrderIDList).stream()
                 .filter(adminFindHeldOrdersOrder ->
                         adminFindHeldOrdersStatusList.contains(adminFindHeldOrdersOrder.orderStatus))
@@ -1116,9 +1131,10 @@ public class AdminUserService {
                 Map.of("accountStatus", accountStatus.name()),
                 Map.of("accountStatus", adminSuspendUserNextStatus.name(), "reason", adminSuspendUserReason,
                         "activePickingTaskCount", adminSuspendUserImpact.adminPreviewUserImpactActivePickingTaskCount(),
-                        "openPickupListCount", adminSuspendUserImpact.adminPreviewUserImpactOpenPickupListCount(),
+                         "waitingPackageCount", adminSuspendUserImpact.adminPreviewUserImpactWaitingPackageCount(),
                         "heldPackageCount", adminSuspendUserImpact.adminPreviewUserImpactHeldPackageCount()));
         adminWriteUserSecurity(adminSuspendUserAccount.userID, adminSuspendUserSecurityEvent);
+        refreshWaitingPackages();
     }
 
     /**
@@ -1136,7 +1152,15 @@ public class AdminUserService {
                 Map.of("accountStatus", accountStatus.name()),
                 Map.of("accountStatus", SharedAccountStatus.ACTIVE.name(), "reason", adminRestoreUserReason));
         adminWriteUserSecurity(adminRestoreUserAccount.userID, adminRestoreUserSecurityEvent);
+        refreshWaitingPackages();
     }
+
+    private void refreshWaitingPackages() {
+        adminUserRepository.flush();
+        assignments.refreshWaiting();
+    }
+
+    private record WaitingWork(String orderReference, long count) {}
 
     /**
      * What it does: Records a successful account action in the same transaction.

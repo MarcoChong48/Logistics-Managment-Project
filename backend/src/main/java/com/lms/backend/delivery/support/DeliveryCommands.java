@@ -18,22 +18,24 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
+import com.lms.backend.shared.fulfillment.PackageAssignments;
 
 @Service
 @Profile("delivery-full")
 public class DeliveryCommands {
-    private static final long ASSIGNMENT_LOCK = 62032601L;
     private final JdbcTemplate db;
     private final JsonMapper json;
+    private final PackageAssignments assignments;
 
-    public DeliveryCommands(JdbcTemplate db, JsonMapper json) {
+    public DeliveryCommands(JdbcTemplate db, JsonMapper json, PackageAssignments assignments) {
         this.db = db;
         this.json = json;
+        this.assignments = assignments;
     }
 
     // Use a transaction lock so a second request sees the first result.
     public void lock() {
-        db.queryForList("SELECT pg_advisory_xact_lock(?)", ASSIGNMENT_LOCK);
+        assignments.lock();
     }
 
     @Transactional

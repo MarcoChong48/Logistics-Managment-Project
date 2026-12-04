@@ -16,8 +16,6 @@ import static com.lms.backend.shared.notification.SharedNotificationType.CLIENT_
 import static com.lms.backend.shared.notification.SharedNotificationType.CLIENT_SHORTAGE_CANCELLED_REFUND_EXISTS;
 import static com.lms.backend.shared.notification.SharedNotificationType.CLIENT_SHORTAGE_CANCELLED_UNPAID;
 import static com.lms.backend.shared.notification.SharedNotificationType.CLIENT_SHORTAGE_WAITING;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_INSTRUCTION_STATUS_PENDING;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_INSTRUCTION_STATUS_REJECTED;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -39,8 +37,6 @@ import com.lms.backend.admin.common.AdminDecidedRowResponse;
 import com.lms.backend.admin.placeholder.AdminOrderCancellationPlaceholder;
 import com.lms.backend.admin.placeholder.AdminRefundPlaceholder;
 import com.lms.backend.admin.placeholder.AdminRequestFullRefundAnswer;
-import com.lms.backend.shared.database.ClientInstruction;
-import com.lms.backend.shared.database.ClientInstructionRepository;
 import com.lms.backend.shared.database.CustomerOrder;
 import com.lms.backend.shared.database.CustomerOrderRepository;
 import com.lms.backend.shared.database.DeliveryPackage;
@@ -50,6 +46,7 @@ import com.lms.backend.shared.database.PickingTaskRepository;
 import com.lms.backend.shared.database.ShortageCase;
 import com.lms.backend.shared.database.ShortageCaseRepository;
 import com.lms.backend.shared.error.SharedRuleException;
+import com.lms.backend.shared.fulfillment.PackageAssignments;
 import com.lms.backend.shared.log.SharedAuditLogWriter;
 import com.lms.backend.shared.login.SharedCurrentUser;
 import com.lms.backend.shared.login.SharedCurrentUserReader;
@@ -70,7 +67,7 @@ public class AdminShortageService {
     private final DeliveryPackageRepository adminShortagePackageRepository;
     private final PickingTaskRepository adminShortagePickingTaskRepository;
     private final PickingAssignmentHistoryRepository adminShortageAssignmentRepository;
-    private final ClientInstructionRepository adminShortageInstructionRepository;
+    private final PackageAssignments assignments;
     private final AdminOrderCancellationPlaceholder adminShortageOrderCancellation;
     private final AdminRefundPlaceholder adminShortageRefund;
 
@@ -85,7 +82,7 @@ public class AdminShortageService {
             DeliveryPackageRepository adminShortagePackageRepository,
             PickingTaskRepository adminShortagePickingTaskRepository,
             PickingAssignmentHistoryRepository adminShortageAssignmentRepository,
-            ClientInstructionRepository adminShortageInstructionRepository,
+            PackageAssignments assignments,
             AdminOrderCancellationPlaceholder adminShortageOrderCancellation, AdminRefundPlaceholder adminShortageRefund) {
         this.adminShortageCaseRepository = adminShortageCaseRepository;
         this.adminShortageOrderRepository = adminShortageOrderRepository;
@@ -95,7 +92,7 @@ public class AdminShortageService {
         this.adminShortagePackageRepository = adminShortagePackageRepository;
         this.adminShortagePickingTaskRepository = adminShortagePickingTaskRepository;
         this.adminShortageAssignmentRepository = adminShortageAssignmentRepository;
-        this.adminShortageInstructionRepository = adminShortageInstructionRepository;
+        this.assignments = assignments;
         this.adminShortageOrderCancellation = adminShortageOrderCancellation;
         this.adminShortageRefund = adminShortageRefund;
     }
@@ -215,7 +212,9 @@ public class AdminShortageService {
                     "This case was already handled.");
         }
         if (SharedOrderStatus.CANCELLED.name().equals(adminDecideShortageWaitOrder.orderStatus)
-                || SharedOrderStatus.DELIVERED.name().equals(adminDecideShortageWaitOrder.orderStatus)) {
+                || SharedOrderStatus.DELIVERED.name().equals(adminDecideShortageWaitOrder.orderStatus)
+                || SharedOrderStatus.PICKING_FAILED.name().equals(adminDecideShortageWaitOrder.orderStatus)
+                || SharedOrderStatus.RETURN_DAMAGED.name().equals(adminDecideShortageWaitOrder.orderStatus)) {
             throw new SharedRuleException(HttpStatus.CONFLICT, "ADMIN_ORDER_STATE_CONFLICT",
                     "The order cannot wait for restock in its current state.");
         }
@@ -263,6 +262,7 @@ public class AdminShortageService {
                     "Please confirm that Warehouse has recorded the stock correction for this case.");
         }
 
+        assignments.lock();
         // Locate the order without locking a child row. Then lock the order and its shortage cases in order.
         long orderID = adminShortageCaseRepository.findOrderIDByShortageCaseID(shortageCaseID)
                 .orElseThrow(AdminShortageService::adminShortageCaseNotFound);
@@ -285,14 +285,12 @@ public class AdminShortageService {
                     "The order cannot be cancelled in its current state.");
         }
 
-        // Take the picking and client request locks before making changes. Keep the order lock until commit.
+        // Keep the order lock until the picking task and shortage decisions are saved.
         adminShortagePickingTaskRepository.findByOrderIDForUpdate(orderID).ifPresent(adminDecideShortageCancelTask ->
                 adminShortageAssignmentRepository.findOpenAssignmentForChange(adminDecideShortageCancelTask.pickingTaskID));
-        List<ClientInstruction> adminDecideShortageCancelRequestList = adminShortageInstructionRepository
-                .findByOrderIDAndStatusOrderByInstructionIDAsc(orderID, SHARED_INSTRUCTION_STATUS_PENDING);
         SharedCurrentUser adminDecideShortageCancelAdmin = adminShortageCurrentUserReader.sharedReadCurrentUser();
         adminCloseShortageCases(adminDecideShortageCancelCase, adminDecideShortageCancelCaseList,
-                adminDecideShortageCancelRequestList, adminDecideShortageCancelAdmin.userID(), adminDecideShortageCancelReason);
+                adminDecideShortageCancelAdmin.userID(), adminDecideShortageCancelReason);
 
         // PLACEHOLDER OUTPUT PO-01. Client and Warehouse will replace this stand-in with shared cancellation.
         adminShortageOrderCancellation.adminCancelOrderPlaceholder(
@@ -301,6 +299,7 @@ public class AdminShortageService {
         AdminRequestFullRefundAnswer adminDecideShortageCancelRefund = adminShortageRefund
                 .adminRequestFullRefundPlaceholder(orderID, adminDecideShortageCancelAdmin.userID(),
                         adminDecideShortageCancelReason);
+        adminShortageRefund.recordClientCancellationRefunds(orderID);
         return adminRecordShortageCancellation(adminDecideShortageCancelCase, adminDecideShortageCancelOrder,
                 orderStatus, adminDecideShortageCancelAdmin, adminDecideShortageCancelRefund);
     }
@@ -318,12 +317,12 @@ public class AdminShortageService {
     }
 
     /**
-     * What it does: Stores the primary shortage decision, closes its peers and rejects pending client requests.
-     * Input: The chosen case, its locked peers and requests, and the deciding Admin and reason.
+     * What it does: Stores the primary shortage decision and closes its peers.
+     * Input: The chosen case, its locked peers, and the deciding Admin and reason.
      * Output: The rows are updated in the caller's transaction.
      */
     private static void adminCloseShortageCases(ShortageCase adminCloseShortageCasesChosenCase,
-            List<ShortageCase> adminCloseShortageCasesCaseList, List<ClientInstruction> adminCloseShortageCasesRequestList,
+            List<ShortageCase> adminCloseShortageCasesCaseList,
             long decidedByAdminID, String adminCloseShortageCasesReason) {
         Instant decidedTime = Instant.now().truncatedTo(ChronoUnit.MICROS);
         adminCloseShortageCasesChosenCase.caseStatus = AdminShortageCaseStatus.CANCELLED.name();
@@ -341,13 +340,6 @@ public class AdminShortageService {
             }
         }
 
-        // PLACEHOLDER INPUT PI-03. Client saves these requests while holding the same order lock.
-        for (ClientInstruction adminCloseShortageCasesRequest : adminCloseShortageCasesRequestList) {
-            adminCloseShortageCasesRequest.status = SHARED_INSTRUCTION_STATUS_REJECTED;
-            adminCloseShortageCasesRequest.resolvedByAdminID = decidedByAdminID;
-            adminCloseShortageCasesRequest.resolvedTime = decidedTime;
-            adminCloseShortageCasesRequest.resolutionNote = "The order was cancelled because of a stock shortage.";
-        }
     }
 
     /**

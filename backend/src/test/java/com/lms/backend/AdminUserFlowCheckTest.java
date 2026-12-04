@@ -638,6 +638,72 @@ class AdminUserFlowCheckTest extends SharedFlowCheck {
         assertEquals(Set.copyOf(adminUserWorkerPickingReferences), adminPreviewUserImpactReferences);
     }
 
+    @Test
+    @DisplayName("S2-T28")
+    void checkS2T28() {
+        String message = adminUserBrowser.tool("worker-with-active-work", null).expect(200).json().path("message").asText();
+        var fixture = Pattern.compile("Delivery Worker: (test_delivery_\\d+)\\..*Held package order: (TEST-\\d+)"
+                + " \\| Waiting package order: (TEST-\\d+)").matcher(message);
+        assertTrue(fixture.find(), message);
+        String username = fixture.group(1);
+        String held = fixture.group(2);
+        String waiting = fixture.group(3);
+        long worker = userID(username);
+        long packageId = database.sql("""
+                SELECT package_id FROM delivery_package JOIN customer_order USING (order_id)
+                WHERE order_reference = :reference
+                """).param("reference", waiting).query(Long.class).single();
+        long heldId = database.sql("SELECT order_id FROM customer_order WHERE order_reference = :reference")
+                .param("reference", held).query(Long.class).single();
+        String account = USERS + "/" + worker;
+
+        var before = adminUserBrowser.get(account + "/impact").expect(200).json();
+        assertEquals(1, before.path("adminPreviewUserImpactWaitingPackageCount").asInt());
+        assertEquals(waiting, before.path("adminPreviewUserImpactWaitingPackageOrderReferenceList").get(0).asText());
+        assertEquals(held, before.path("adminPreviewUserImpactHeldPackageOrderReferenceList").get(0).asText());
+        assertTrue(before.path("adminPreviewUserImpactHasActiveWork").asBoolean());
+
+        ban(adminUserBrowser, username, "move waiting packages before suspending access").expect(200);
+        checkWaitingPackageMoved(packageId, worker);
+        var banned = adminUserBrowser.get(account + "/impact").expect(200).json();
+        assertEquals(0, banned.path("adminPreviewUserImpactWaitingPackageCount").asInt());
+        assertEquals(1, banned.path("adminPreviewUserImpactHeldPackageCount").asInt());
+
+        adminUserBrowser.post(account + "/unban", Map.of("adminUnbanUserReason", "restore worker access")).expect(200);
+        assignWaitingPackage(packageId, worker);
+        adminUserBrowser.post(account + "/deactivate", Map.of("adminDeactivateUserReason", "deactivate the delivery account"))
+                .expect(200);
+        checkWaitingPackageMoved(packageId, worker);
+
+        adminUserBrowser.post(account + "/reactivate", Map.of("adminReactivateUserReason", "restore delivery access")).expect(200);
+        assignWaitingPackage(packageId, worker);
+        adminUserBrowser.post("/api/admin/orders/" + heldId + "/status", Map.of(
+                "adminChangeOrderStatusExpectedStatus", "SHIPPED", "adminChangeOrderStatusNewStatus", "DELIVERED",
+                "adminChangeOrderStatusReason", "record a completed delivery")).expect(200);
+        var ready = adminUserBrowser.get(account + "/impact").expect(200).json();
+        assertEquals(1, ready.path("adminPreviewUserImpactWaitingPackageCount").asInt());
+        assertFalse(ready.path("adminPreviewUserImpactHasActiveWork").asBoolean());
+        changeRole(username, "WAREHOUSE_WORKER", "move this worker after delivery").expect(200);
+        checkWaitingPackageMoved(packageId, worker);
+    }
+
+    private void assignWaitingPackage(long packageId, long worker) {
+        adminUserBrowser.post("/api/admin/packages/" + packageId + "/delivery-worker", Map.of(
+                "adminChangeDeliveryWorkerNewWorkerUserID", worker,
+                "adminChangeDeliveryWorkerReason", "return the work to the active delivery worker")).expect(200);
+    }
+
+    private void checkWaitingPackageMoved(long packageId, long oldWorker) {
+        long newWorker = database.sql("SELECT assigned_delivery_user_id FROM delivery_package WHERE package_id = :id")
+                .param("id", packageId).query(Long.class).single();
+        assertTrue(newWorker != oldWorker);
+        assertTrue(database.sql("""
+                SELECT EXISTS (SELECT 1 FROM notification notice JOIN delivery_package package USING (order_id)
+                               WHERE package.package_id = :id AND notice.recipient_user_id = :worker
+                                 AND notice.type = 'WORKER_PACKAGE_TO_COLLECT')
+                """).param("id", packageId).param("worker", newWorker).query(Boolean.class).single());
+    }
+
     // What it does: Posts a ban.
     // Input: A session, the target name and a reason.
     // Output: The server's reply.

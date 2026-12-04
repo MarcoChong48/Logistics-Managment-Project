@@ -24,8 +24,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Query("""
             SELECT new com.lms.backend.admin.order.AdminViewOrderPaymentRow(
                 payment.paymentID, payment.amount, payment.paymentStatus, payment.createdTime,
-                payment.checkoutExpiryTime, payment.acceptedTime, payment.endedTime)
+                 payment.checkoutExpiryTime, payment.acceptedTime, payment.endedTime, recorder.username)
             FROM Payment payment
+             LEFT JOIN AppUser recorder ON recorder.userID = payment.recordedByUserID
             WHERE payment.orderID = :orderID
             ORDER BY payment.createdTime DESC, payment.paymentID DESC
             """)

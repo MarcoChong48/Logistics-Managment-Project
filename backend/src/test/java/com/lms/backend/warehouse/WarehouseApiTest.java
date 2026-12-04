@@ -1,5 +1,6 @@
 package com.lms.backend.warehouse;
 
+import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,7 +22,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -48,7 +48,6 @@ class WarehouseApiTest {
     private static final String PASSWORD = "WarehouseFixture123!";
 
     @Autowired private MockMvc mvc;
-    @Autowired private Environment environment;
     @Autowired JdbcClient db;
     @Autowired private PasswordEncoder passwords;
     @Autowired private EntityManager entities;
@@ -115,6 +114,22 @@ class WarehouseApiTest {
         assertEquals(0, picked(order));
         assertEquals(0L, db.sql("SELECT count(*) FROM picking_task WHERE order_id = ?")
                 .param(order.id()).query(Long.class).single());
+    }
+
+    @Test
+    void firstScanUsesNewestAcceptedPaymentAfterItsHoldsAreReconciled() throws Exception {
+        var order = order(2);
+        var worker = signIn(user("WAREHOUSE_WORKER"));
+        long newestPayment = db.sql("""
+                INSERT INTO payment (order_id, amount, payment_status, accepted_at)
+                VALUES (?, 5, 'ACCEPTED', clock_timestamp()) RETURNING payment_id
+                """).param(order.id()).query(Long.class).single();
+        db.sql("UPDATE stock_reservation SET payment_id = ? WHERE order_item_id = ?")
+                .params(newestPayment, order.itemId()).update();
+
+        scan(order, worker, order.sku(), UUID.randomUUID()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("ACCEPTED"));
+        assertEquals("PICKING", orderStatus(order));
     }
 
     @Test
@@ -302,14 +317,76 @@ class WarehouseApiTest {
     }
 
     @Test
-    void pickupListRouteFollowsDeliveryProfile() throws Exception {
+    void formerWarehouseListRoutesAreGone() throws Exception {
         var worker = signIn(user("WAREHOUSE_WORKER"));
-        var response = read("/api/warehouse/orders/unknown/pickup-list", worker);
-        if (environment.matchesProfiles("delivery-full")) {
-            response.andExpect(status().isOk()).andExpect(jsonPath("$.pickupListId").doesNotExist());
-        } else {
-            response.andExpect(status().isNotFound());
-        }
+        String path = "/api/warehouse/orders/unknown/pickup-list";
+        read(path, worker).andExpect(status().isNotFound());
+        write(path, worker, "{}").andExpect(status().isNotFound());
+        read(path + "/1/qr-code", worker).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void cancelPickingRecordsBrokenUnitsAndOnlyReleasesTheirHold() throws Exception {
+        var order = order(2);
+        var warehouse = signIn(user("WAREHOUSE_WORKER"));
+        var otherWarehouse = signIn(user("WAREHOUSE_WORKER"));
+        var admin = user("ADMIN");
+        scan(order, warehouse, order.sku(), UUID.randomUUID()).andExpect(status().isOk());
+        db.sql("UPDATE product SET sku = ? WHERE product_id = ?").param("PHONE-" + order.productId()).param(order.productId()).update();
+        String path = taskPath(order) + "/cancel";
+        String reason = "{\"reason\":\"OTHER\",\"note\":\"x\",\"requestId\":\"" + UUID.randomUUID() + "\"}";
+        write(path, warehouse, reason).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("WAREHOUSE_CANCEL_NOTE_INVALID"));
+        String request = """
+                {"reason":"ITEMS_DAMAGED","lines":[{"orderItemID":"%d","units":1}],"requestId":"%s"}
+                """.formatted(order.itemId(), UUID.randomUUID());
+        write(path, otherWarehouse, request).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WAREHOUSE_TASK_NOT_YOURS"));
+        db.sql("UPDATE inventory SET physical_stock = 0 WHERE product_id = ?").param(order.productId()).update();
+        write(path, warehouse, request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("FAILED"))
+                .andExpect(jsonPath("$.task.pickingFailure.lineList[0].units").value(1));
+        write(path, warehouse, request).andExpect(status().isOk()).andExpect(jsonPath("$.result").value("FAILED"));
+        assertEquals("PICKING_FAILED", orderStatus(order));
+        assertTrue(db.sql("SELECT physical_stock = 0 AND reserved_stock = 1 FROM inventory WHERE product_id = ?")
+                .param(order.productId()).query(Boolean.class).single());
+        assertEquals(1L, db.sql("""
+                SELECT count(*) FROM notification WHERE recipient_user_id = ? AND order_id = ? AND type = 'ADMIN_PICKING_FAILED'
+                """).param(admin.id()).param(order.id()).query(Long.class).single());
+        read(taskPath(order), otherWarehouse).andExpect(status().isOk()).andExpect(jsonPath("$.taskStatus").value("FAILED"));
+        read(PATH + "/activity", warehouse).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activityRowList[*].kind").value(hasItem("PICKING_FAILED")));
+    }
+
+    @Test
+    void stockChangesAreReplaySafeAndKeepOrderHolds() throws Exception {
+        var order = order(2);
+        var warehouse = signIn(user("WAREHOUSE_WORKER"));
+        String stock = PATH + "/stock/" + order.productId();
+        UUID id = UUID.randomUUID();
+        String restock = "{\"units\":3,\"requestId\":\"" + id + "\"}";
+        write(stock + "/restock", warehouse, restock).andExpect(status().isOk())
+                .andExpect(jsonPath("$.product.physicalStock").value(13));
+        write(stock + "/restock", warehouse, restock).andExpect(status().isOk())
+                .andExpect(jsonPath("$.product.physicalStock").value(13));
+        write(stock + "/restock", warehouse, restock.replace(":3", ":4")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("WAREHOUSE_REQUEST_ID_REUSED"));
+        write(stock + "/count", warehouse, """
+                {"counted":1,"reason":"Periodic count","requestId":"%s"}
+                """.formatted(UUID.randomUUID())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.product.availableStock").value(0)).andExpect(jsonPath("$.product.shortfall").value(1));
+        write(stock + "/broken", warehouse, """
+                {"units":1,"reason":"BROKEN","requestId":"%s"}
+                """.formatted(UUID.randomUUID())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.product.physicalStock").value(0)).andExpect(jsonPath("$.product.reservedStock").value(2));
+        read(stock + "/movements", warehouse).andExpect(status().isOk())
+                .andExpect(jsonPath("$.movementRowList.length()").value(3)).andExpect(jsonPath("$.movementRowList[0].kind").value("BROKEN"))
+                .andExpect(jsonPath("$.movementRowList[0].physicalBefore").value(1));
+        var response = read(PATH + "/work", warehouse).andExpect(status().isOk()).andReturn().getResponse();
+        List<java.util.Map<String, Object>> shortfalls = JsonPath.read(response.getContentAsString(), "$.shortfallProducts");
+        assertTrue(shortfalls.stream().anyMatch(product -> Long.toString(order.productId()).equals(product.get("productID"))
+                && Integer.valueOf(2).equals(product.get("shortfall"))));
+        assertEquals("READY_FOR_PICKING", orderStatus(order));
     }
 
     private long scanCount(FixtureOrder order, String result) {

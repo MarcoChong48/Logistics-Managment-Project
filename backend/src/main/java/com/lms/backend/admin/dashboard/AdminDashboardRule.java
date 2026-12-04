@@ -36,12 +36,11 @@ public final class AdminDashboardRule {
 
     /**
      * What it does: Adds the work queues that need an Admin decision or check.
-     * Input: Open shortages, pending client requests and unresolved refunds.
+     * Input: Open shortages, failed picking, damaged returns, packages waiting for a worker and unresolved refunds.
      * Output: The open case total.
      */
-    public static long adminCountOpenCaseTotal(long adminCountOpenCaseTotalOpenShortageCount,
-            long adminCountOpenCaseTotalPendingRequestCount, long adminCountOpenCaseTotalUnresolvedRefundCount) {
-        return adminCountOpenCaseTotalOpenShortageCount + adminCountOpenCaseTotalPendingRequestCount
-                + adminCountOpenCaseTotalUnresolvedRefundCount;
+    public static long adminCountOpenCaseTotal(long shortages, long pickingFailed, long returnDamaged,
+            long waiting, long refunds) {
+        return shortages + pickingFailed + returnDamaged + waiting + refunds;
     }
 }

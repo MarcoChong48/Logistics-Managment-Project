@@ -93,18 +93,19 @@ class ClientOrderReadRepository {
 
     FulfillmentRow findFulfillment(long orderId) {
         return database.sql("""
-                SELECT t.start_time, t.confirm_packing_time, p.created_at AS package_created_at
+                SELECT t.start_time, t.confirm_packing_time, t.failed_at,
+                    CASE WHEN p.emptied_at IS NULL THEN p.created_at END AS package_created_at
                 FROM customer_order o LEFT JOIN picking_task t USING (order_id) LEFT JOIN delivery_package p USING (order_id)
                 WHERE o.order_id = :orderId
                 """).param("orderId", orderId).query((row, index) -> new FulfillmentRow(time(row, "start_time"),
-                time(row, "confirm_packing_time"), time(row, "package_created_at"))).single();
+                time(row, "confirm_packing_time"), time(row, "package_created_at"), time(row, "failed_at"))).single();
     }
 
     List<CustodyRow> findCustodyEvents(long orderId) {
         return database.sql("""
                 SELECT e.custody_event_id, e.pickup_list_id, e.event_type, e.event_time FROM package_custody_event e
                 JOIN delivery_package p USING (package_id) WHERE p.order_id = :orderId
-                AND e.event_type IN (:pickedUp, 'RETURNED_TO_WAREHOUSE')
+                AND e.event_type IN (:pickedUp, 'RETURN_REQUESTED', 'RETURN_RECEIVED', 'RETURNED_TO_WAREHOUSE')
                 ORDER BY e.event_time, e.custody_event_id
                 """).param("orderId", orderId).param("pickedUp", SHARED_CUSTODY_EVENT_PICKED_UP)
                 .query((row, index) -> new CustodyRow(row.getLong("custody_event_id"),
@@ -147,7 +148,8 @@ class ClientOrderReadRepository {
     record RefundRow(long paymentId, BigDecimal amount, String status, Instant createdAt, Instant completedAt) {
     }
 
-    record FulfillmentRow(Instant pickingStartedAt, Instant packingConfirmedAt, Instant packageCreatedAt) {
+    record FulfillmentRow(Instant pickingStartedAt, Instant packingConfirmedAt, Instant packageCreatedAt,
+            Instant pickingFailedAt) {
     }
 
     record CustodyRow(long id, Long pickupListId, String type, Instant occurredAt) {

@@ -2,21 +2,19 @@ package com.lms.backend.admin.dashboard;
 
 import static com.lms.backend.admin.dashboard.AdminDashboardRule.adminCountActiveOrder;
 import static com.lms.backend.admin.dashboard.AdminDashboardRule.adminCountOpenCaseTotal;
-import static com.lms.backend.admin.delivery.AdminDeliveryCaseService.adminCheckFailedDeliveryCaseFilter;
 
-import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.lms.backend.admin.delivery.AdminDeliveryCaseService;
-import com.lms.backend.admin.delivery.AdminSearchFailedDeliveryCaseRow;
 import com.lms.backend.admin.product.AdminProductService;
 import com.lms.backend.admin.product.AdminSearchProductRow;
 import com.lms.backend.admin.refund.AdminRefundService;
@@ -24,6 +22,7 @@ import com.lms.backend.admin.shortage.AdminShortageCaseStatus;
 import com.lms.backend.admin.shortage.AdminShortageService;
 import com.lms.backend.admin.user.AdminUserService;
 import com.lms.backend.shared.database.CustomerOrderRepository;
+import com.lms.backend.shared.login.SharedCurrentUserReader;
 import com.lms.backend.shared.value.SharedOrderStatus;
 
 @Service
@@ -37,6 +36,8 @@ public class AdminDashboardService {
     private final AdminDeliveryCaseService adminDashboardDeliveryCaseService;
     private final AdminRefundService adminDashboardRefundService;
     private final AdminUserService adminDashboardUserService;
+    private final JdbcClient database;
+    private final SharedCurrentUserReader currentUser;
 
     /**
      * What it does: Connects the dashboard to the same data and rules as the Admin lists.
@@ -46,13 +47,15 @@ public class AdminDashboardService {
     public AdminDashboardService(CustomerOrderRepository adminDashboardOrderRepository,
             AdminProductService adminDashboardProductService, AdminShortageService adminDashboardShortageService,
             AdminDeliveryCaseService adminDashboardDeliveryCaseService, AdminRefundService adminDashboardRefundService,
-            AdminUserService adminDashboardUserService) {
+            AdminUserService adminDashboardUserService, JdbcClient database, SharedCurrentUserReader currentUser) {
         this.adminDashboardOrderRepository = adminDashboardOrderRepository;
         this.adminDashboardProductService = adminDashboardProductService;
         this.adminDashboardShortageService = adminDashboardShortageService;
         this.adminDashboardDeliveryCaseService = adminDashboardDeliveryCaseService;
         this.adminDashboardRefundService = adminDashboardRefundService;
         this.adminDashboardUserService = adminDashboardUserService;
+        this.database = database;
+        this.currentUser = currentUser;
     }
 
     // ===== SECTION 2: adminViewDashboard =====
@@ -69,10 +72,7 @@ public class AdminDashboardService {
         // From: Client, Warehouse, Delivery and Payment.
         // What: The shared workflow rows counted here and on the linked lists.
         // How to use: The other roles write these rows. The test tools supply local examples.
-        Map<String, Long> adminViewDashboardOrderStatusCountMap =
-                adminDashboardOrderRepository.adminViewDashboardOrderStatusCount().stream()
-                        .collect(Collectors.toMap(AdminViewDashboardOrderStatusCount::orderStatus,
-                                AdminViewDashboardOrderStatusCount::adminViewDashboardOrderCount));
+        Map<String, Long> adminViewDashboardOrderStatusCountMap = statusCounts();
         List<AdminViewDashboardOrderStatusCount> adminViewDashboardOrderStatusCountList =
                 Arrays.stream(SharedOrderStatus.values()).map(orderStatus -> new AdminViewDashboardOrderStatusCount(
                         orderStatus.name(), adminViewDashboardOrderStatusCountMap.getOrDefault(orderStatus.name(), 0L)))
@@ -95,76 +95,73 @@ public class AdminDashboardService {
                                 adminViewDashboardLowStockRow.adminSearchProductAvailableStock()))
                         .toList();
 
-        // Work queues share one delivery read and the same filtering rules as the separate lists.
-        List<AdminSearchFailedDeliveryCaseRow> adminViewDashboardFailedDeliveryCaseRowList =
-                adminDashboardDeliveryCaseService.adminReadFailedDeliveryCases("ALL", Instant.now());
-        AdminViewMenuCounterResponse adminViewDashboardMenuCounter = adminReadMenuCounter(
-                adminCountFailedDeliveryCase(adminViewDashboardFailedDeliveryCaseRowList, "NEEDS_DECISION"));
+        var menu = adminReadMenuCounter(adminViewDashboardOrderStatusCountMap);
         long adminViewDashboardWaitingShortageCaseCount = adminDashboardShortageService.adminSearchShortageCase(
                 AdminShortageCaseStatus.WAITING_RESTOCK.name(), 1).adminSearchShortageCaseTotalRowCount();
         long adminViewDashboardLockedUserCount = adminDashboardUserService.adminSearchUser(null, null, "LOCKED_NOW", 1)
                 .adminSearchUserTotalRowCount();
         long adminViewDashboardOpenCaseTotalCount = adminCountOpenCaseTotal(
-                adminViewDashboardMenuCounter.adminViewMenuCounterOpenShortageCaseCount(),
-                adminViewDashboardMenuCounter.adminViewMenuCounterPendingClientInstructionCount(),
-                adminViewDashboardMenuCounter.adminViewMenuCounterUnresolvedRefundCount());
+                menu.adminViewMenuCounterOpenShortageCaseCount(), menu.adminViewMenuCounterPickingFailedCount(),
+                menu.adminViewMenuCounterReturnDamagedCount(), menu.adminViewMenuCounterWaitingForDeliveryWorkerCount(),
+                menu.adminViewMenuCounterUnresolvedRefundCount());
         return new AdminViewDashboardResponse(adminViewDashboardOrderStatusCountList,
                 adminCountActiveOrder(adminViewDashboardOrderStatusCountMap), adminViewDashboardLowStockRowList.size(),
                 adminViewDashboardLowStockProductList,
-                adminViewDashboardMenuCounter.adminViewMenuCounterOpenShortageCaseCount(),
+                menu.adminViewMenuCounterOpenShortageCaseCount(),
                 adminViewDashboardWaitingShortageCaseCount,
-                adminViewDashboardMenuCounter.adminViewMenuCounterPendingClientInstructionCount(),
-                adminCountFailedDeliveryCase(adminViewDashboardFailedDeliveryCaseRowList, "NO_CLIENT_REQUEST"),
-                adminCountFailedDeliveryCase(adminViewDashboardFailedDeliveryCaseRowList, "FLAGGED"),
-                adminViewDashboardMenuCounter.adminViewMenuCounterUnresolvedRefundCount(),
+                menu.adminViewMenuCounterPickingFailedCount(), menu.adminViewMenuCounterReturnDamagedCount(),
+                menu.adminViewMenuCounterWaitingForDeliveryWorkerCount(),
+                adminViewDashboardOrderStatusCountMap.getOrDefault(SharedOrderStatus.AWAITING_WAREHOUSE.name(), 0L),
+                adminDashboardDeliveryCaseService.adminSearchFailedDeliveryCase("FLAGGED", 1)
+                        .adminSearchFailedDeliveryCaseTotalRowCount(),
+                menu.adminViewMenuCounterUnresolvedRefundCount(),
                 adminViewDashboardLockedUserCount, adminViewDashboardOpenCaseTotalCount);
     }
 
     // ===== SECTION 3: adminViewMenuCounter =====
 
     /**
-     * What it does: Reads the three work queues summarized in the side menu.
+     * What it does: Reads the work queues summarized in the side menu.
      * Input: None.
      * Output: The work counts, without any data change or audit log.
      * Placeholder: PI-08 reads the shared workflow rows.
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AdminViewMenuCounterResponse adminViewMenuCounter() {
-        // PLACEHOLDER INPUT PI-08
-        // From: Client, Warehouse, Delivery and Payment.
-        // What: The open shortage cases, pending client requests and unresolved refunds.
-        // How to use: The other roles write these rows. The test tools supply local examples.
-        long adminViewMenuCounterPendingClientInstructionCount = adminDashboardDeliveryCaseService
-                .adminSearchFailedDeliveryCase("NEEDS_DECISION", 1).adminSearchFailedDeliveryCaseTotalRowCount();
-        return adminReadMenuCounter(adminViewMenuCounterPendingClientInstructionCount);
+        return adminReadMenuCounter(statusCounts());
     }
 
     // ===== SECTION 4: HELPER FUNCTIONS =====
 
-    /**
-     * What it does: Counts failed deliveries with the list's filter rule.
-     * Input: The current case rows and the filter word.
-     * Output: The number of matching cases.
-     */
-    private long adminCountFailedDeliveryCase(
-            List<AdminSearchFailedDeliveryCaseRow> adminCountFailedDeliveryCaseRowList,
-            String adminCountFailedDeliveryCaseFilter) {
-        return adminCountFailedDeliveryCaseRowList.stream().filter(adminCountFailedDeliveryCaseRow ->
-                adminCheckFailedDeliveryCaseFilter(adminCountFailedDeliveryCaseRow, adminCountFailedDeliveryCaseFilter))
-                .count();
+    private Map<String, Long> statusCounts() {
+        return adminDashboardOrderRepository.adminViewDashboardOrderStatusCount().stream()
+                .collect(Collectors.toMap(AdminViewDashboardOrderStatusCount::orderStatus,
+                        AdminViewDashboardOrderStatusCount::adminViewDashboardOrderCount));
     }
 
     /**
-     * What it does: Reads the other two work counts using the same filters as their lists.
-     * Input: The pending client request count already worked out by the failed delivery list rule.
-     * Output: The three work counts for the dashboard and the side menu.
+     * What it does: Reads work counts using the same filters as their lists.
+     * Input: The order counts from the current database snapshot.
+     * Output: The work counts for the dashboard and the side menu.
      */
-    private AdminViewMenuCounterResponse adminReadMenuCounter(long adminReadMenuCounterPendingClientInstructionCount) {
+    private AdminViewMenuCounterResponse adminReadMenuCounter(Map<String, Long> statusCounts) {
         long adminReadMenuCounterOpenShortageCaseCount = adminDashboardShortageService.adminSearchShortageCase(
                 AdminShortageCaseStatus.OPEN.name(), 1).adminSearchShortageCaseTotalRowCount();
         long adminReadMenuCounterUnresolvedRefundCount = adminDashboardRefundService.adminSearchRefund(true, 1)
                 .adminSearchRefundTotalRowCount();
+        long waiting = database.sql("""
+                SELECT COUNT(*) FROM delivery_package p JOIN customer_order o USING (order_id)
+                LEFT JOIN app_user u ON u.user_id = p.assigned_delivery_user_id
+                WHERE p.custody_status = 'WAREHOUSE' AND p.emptied_at IS NULL
+                    AND o.order_status IN ('READY_FOR_PICKUP', 'READY_FOR_REDELIVERY')
+                    AND (u.user_id IS NULL OR u.role <> 'DELIVERY_WORKER' OR u.account_status <> 'ACTIVE')
+                """).query(Long.class).single();
+        long unread = database.sql("""
+                SELECT COUNT(*) FROM notification WHERE recipient_user_id = :admin AND NOT is_read
+                """).param("admin", currentUser.sharedReadCurrentUser().userID()).query(Long.class).single();
         return new AdminViewMenuCounterResponse(adminReadMenuCounterOpenShortageCaseCount,
-                adminReadMenuCounterPendingClientInstructionCount, adminReadMenuCounterUnresolvedRefundCount);
+                statusCounts.getOrDefault(SharedOrderStatus.PICKING_FAILED.name(), 0L),
+                statusCounts.getOrDefault(SharedOrderStatus.RETURN_DAMAGED.name(), 0L),
+                waiting, adminReadMenuCounterUnresolvedRefundCount, unread);
     }
 }

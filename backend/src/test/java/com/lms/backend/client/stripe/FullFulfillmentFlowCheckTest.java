@@ -4,7 +4,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -122,6 +121,7 @@ class FullFulfillmentFlowCheckTest {
         var warehouse = signIn("WAREHOUSE_WORKER");
         var admin = signIn("ADMIN");
         var otherClient = signIn("CLIENT");
+        var driver = signIn("DELIVERY_WORKER");
         assertEquals(401, new Browser().get("/api/warehouse/summary").statusCode());
         assertEquals(403, owner.browser().get("/api/warehouse/summary").statusCode());
         assertEquals(403, warehouse.browser().get("/api/delivery/workspace").statusCode());
@@ -188,41 +188,26 @@ class FullFulfillmentFlowCheckTest {
         assertReservation(order, payment, "HELD", false, false);
         assertEquals(List.of("RESERVE:0:2"), movements(order));
 
-        var driver = signIn("DELIVERY_WORKER");
-        String handoff = order.warehouse() + "/pickup-list";
-        expect(403, owner.browser().post(handoff, command()));
-        var listCommand = command();
-        var list = warehouse.browser().json(warehouse.browser().post(handoff, listCommand), 200);
-        assertEquals(list, warehouse.browser().json(warehouse.browser().post(handoff, listCommand), 200));
-        expect(409, warehouse.browser().post(handoff, command()));
-        assertEquals(1L, listItems(order));
-        String listId = list.path("pickupListId").asText();
-        String listQr = list.path("listQrCode").asText();
+        expect(404, warehouse.browser().post(order.warehouse() + "/pickup-list", command()));
         String parcelQr = warehouse.browser().json(warehouse.browser().get(order.warehouse() + "/package"), 200)
                 .path("packageQrCode").asText();
         assertEquals(order.reference() + "-PACKAGE", parcelQr);
-        assertNotEquals(parcelQr, listQr);
-        assertNotEquals(order.reference(), listQr);
         expect(200, warehouse.browser().get(order.warehouse() + "/package/qr-code"));
-        expect(200, warehouse.browser().get(handoff + "/" + listId + "/qr-code"));
-        assertEquals(driver.id(), scalar("SELECT assigned_to_delivery_user_id FROM pickup_list WHERE pickup_list_id = ?",
-                Long.parseLong(listId), Long.class));
+        assertEquals(driver.id(), scalar("SELECT assigned_delivery_user_id FROM delivery_package WHERE order_id = ?",
+                order.id(), Long.class));
         var otherDriver = signIn("DELIVERY_WORKER");
-        var capability = driver.browser().json(driver.browser().get("/api/delivery/workspace"), 200).path("capabilities");
-        assertTrue(capability.path("pickup").asBoolean() && capability.path("attempts").asBoolean()
-                && capability.path("proofs").asBoolean());
-        String pickup = "/api/delivery/pickup-lists";
-        expect(403, otherDriver.browser().post(pickup + "/claim", command("qrCode", listQr)));
-        expect(200, driver.browser().post(pickup + "/claim", command("qrCode", listQr)));
+        var workspace = driver.browser().json(driver.browser().get("/api/delivery/workspace"), 200);
+        assertTrue(workspace.path("toCollect").toString().contains(order.reference()));
         assertStock(order, 10, 2);
         assertEquals(List.of("RESERVE:0:2"), movements(order));
 
-        String collect = pickup + "/" + listId + "/collect";
-        var collection = command("packageQrCode", parcelQr);
+        String collect = "/api/delivery/packages/collect";
+        expect(403, otherDriver.browser().post(collect, command("code", parcelQr)));
+        var collection = command("code", parcelQr);
         var duplicate = race(() -> driver.browser().post(collect, collection),
                 () -> driver.browser().post(collect, collection));
         assertEquals(driver.browser().json(duplicate.get(0), 200), driver.browser().json(duplicate.get(1), 200));
-        expect(409, driver.browser().post(collect, command("packageQrCode", parcelQr)));
+        expect(409, driver.browser().post(collect, command("code", parcelQr)));
         assertStatus(order, owner, admin, "SHIPPED");
         assertStock(order, 8, 0);
         assertReservation(order, payment, "CONSUMED", false, true);
@@ -257,7 +242,7 @@ class FullFulfillmentFlowCheckTest {
         var delivered = driver.browser().json(driver.browser().post(shipment + "/outcome", complete), 200);
         assertEquals(delivered, driver.browser().json(driver.browser().post(shipment + "/outcome", complete), 200));
         expect(403, driver.browser().get(proofPath));
-        expect(409, driver.browser().post(collect, command("packageQrCode", parcelQr)));
+        expect(409, driver.browser().post(collect, command("code", parcelQr)));
         assertStatus(order, owner, admin, "DELIVERED");
         assertStock(order, 8, 0);
         assertEquals(List.of("RESERVE:0:2", "PICKUP:-2:-2"), movements(order));
@@ -287,6 +272,33 @@ class FullFulfillmentFlowCheckTest {
         assertEquals("DELIVERED", attempts.get(0).path("outcome").asText());
         assertEquals(1, attempts.get(0).path("adminViewOrderDeliveryAttemptPhotoProofCount").asInt());
         assertTrue(adminOrder.path("adminViewOrderRefundList").isEmpty());
+
+        expect(200, admin.browser().post(order.admin() + "/status", Map.of(
+                "adminChangeOrderStatusExpectedStatus", "DELIVERED",
+                "adminChangeOrderStatusNewStatus", "READY_FOR_PICKING",
+                "adminChangeOrderStatusReason", "Reopen the delivered order and verify that fulfillment can resume.")));
+        assertStatus(order, owner, admin, "READY_FOR_PICKING");
+        assertStock(order, 10, 2);
+        assertEquals(1L, scalar("""
+                SELECT COUNT(*) FROM stock_movement m JOIN package_custody_event e USING (custody_event_id)
+                WHERE m.order_id = ? AND m.movement_type = 'PUT_BACK'
+                    AND m.package_id = e.package_id AND e.event_type = 'RETURN_RECEIVED'
+                """, order.id(), Long.class));
+        scan(warehouse, order);
+        scan(warehouse, order);
+        expect(200, warehouse.browser().post(order.task() + "/confirm-packing", null));
+        assertEquals(packageId, scalar("SELECT package_id FROM delivery_package WHERE order_id = ?", order.id(), Long.class));
+        long assignedDriver = scalar("SELECT assigned_delivery_user_id FROM delivery_package WHERE order_id = ?",
+                order.id(), Long.class);
+        var collector = assignedDriver == driver.id() ? driver : otherDriver;
+        expect(200, collector.browser().post(collect, command("code", Long.toString(packageId))));
+        expect(200, collector.browser().post(shipment + "/start", command()));
+        var secondProof = collector.browser().json(collector.browser().upload(shipment + "/proofs", photo), 200);
+        expect(200, collector.browser().post(shipment + "/outcome",
+                command("outcome", "DELIVERED", "proofIds", List.of(secondProof.path("id").asText()))));
+        assertStatus(order, owner, admin, "DELIVERED");
+        assertStock(order, 8, 0);
+        assertEquals(List.of("RESERVE:0:2", "PICKUP:-2:-2", "PUT_BACK:2:2", "PICKUP:-2:-2"), movements(order));
     }
 
     @Test

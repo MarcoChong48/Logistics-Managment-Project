@@ -422,12 +422,19 @@ class AdminRefundFlowCheckTest extends SharedFlowCheck {
     void checkS8T17() {
         String adminCheckDeliveryMessage = adminCheckRefundSession.tool("failed-delivery-case", Map.of(
                 "adminTemporaryCreateFailedDeliveryCaseFailureCount", 1,
-                "adminTemporaryCreateFailedDeliveryCaseIsReturned", true,
-                "adminTemporaryCreateFailedDeliveryCaseDaysSinceReturn", 1,
-                "adminTemporaryCreateFailedDeliveryCaseClientRequest", "REDELIVER")).expect(200)
+                "adminTemporaryCreateFailedDeliveryCaseStage", "READY_FOR_REDELIVERY")).expect(200)
                 .json().path("message").asText();
         var adminCheckDeliveryReference = ADMIN_FIXTURE_REFERENCE.matcher(adminCheckDeliveryMessage);
         assertTrue(adminCheckDeliveryReference.find());
+        // The current workflow saves no new request. Seed one old request to check the history section.
+        assertEquals(1, database.sql("""
+                INSERT INTO client_instruction (order_id, client_user_id, delivery_detail_id,
+                    return_custody_event_id, instruction_type, status, source, resolved_at)
+                SELECT o.order_id, o.client_user_id, p.delivery_detail_id, r.receipt_event_id,
+                    'REDELIVER', 'APPROVED', 'TRACKING_PAGE', r.received_at
+                FROM customer_order o JOIN delivery_package p USING (order_id)
+                JOIN delivery_return_receipt r USING (package_id) WHERE o.order_reference = :reference
+                """).param("reference", adminCheckDeliveryReference.group()).update());
         JsonNode adminCheckDeliveryOrder = adminReadFlowOrder(adminCheckDeliveryReference.group());
         assertEquals(1, adminCheckDeliveryOrder.path("adminViewOrderDeliveryAttemptList").size());
         assertEquals(1, adminCheckDeliveryOrder.path("adminViewOrderClientInstructionList").size());

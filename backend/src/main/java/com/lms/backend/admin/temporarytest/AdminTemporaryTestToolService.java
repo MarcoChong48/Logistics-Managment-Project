@@ -7,24 +7,17 @@ import static com.lms.backend.shared.login.SharedLoginRule.SHARED_TEMPORARY_PASS
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_ATTEMPT_OUTCOME_DELIVERED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_ATTEMPT_OUTCOME_FAILED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_ATTEMPT_OUTCOME_IN_PROGRESS;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_COLLECTION_OUTCOME_COLLECTED;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_COLLECTION_OUTCOME_PENDING;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_CUSTODY_EVENT_PICKED_UP;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_CUSTODY_EVENT_RETURN_RECEIVED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_CUSTODY_EVENT_RETURN_REQUESTED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_CUSTODY_STATUS_DELIVERY;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_CUSTODY_STATUS_WAREHOUSE;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_FAILURE_REASON_CLIENT_NOT_HOME;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_INSTRUCTION_STATUS_APPROVED;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_INSTRUCTION_STATUS_PENDING;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_INSTRUCTION_TYPE_CANCEL;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_INSTRUCTION_TYPE_REDELIVER;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PAYMENT_STATUS_ACCEPTED;
+import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKING_TASK_STATUS_FAILED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKING_TASK_STATUS_IN_PROGRESS;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKING_TASK_STATUS_PACKED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKING_TASK_STATUS_PENDING;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKUP_LIST_STATUS_CLOSED;
-import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_PICKUP_LIST_STATUS_OPEN;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_REFUND_STATUS_FAILED;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_REFUND_STATUS_PENDING;
 import static com.lms.backend.shared.value.SharedPlaceholderWord.SHARED_REFUND_STATUS_REFUNDED;
@@ -81,12 +74,12 @@ import com.lms.backend.shared.database.AppUserRepository;
 import com.lms.backend.shared.database.PickingScanHistoryRepository;
 import com.lms.backend.shared.error.SharedMessageResponse;
 import com.lms.backend.shared.error.SharedRuleException;
+import com.lms.backend.shared.fulfillment.PackageAssignments;
 import com.lms.backend.shared.log.SharedSecurityEvent;
 import com.lms.backend.shared.log.SharedSecurityLogWriter;
 import com.lms.backend.shared.login.SharedCurrentUserReader;
 import com.lms.backend.shared.login.SharedPasswordRule;
 import com.lms.backend.shared.value.SharedAccountStatus;
-import com.lms.backend.shared.value.SharedInstructionSource;
 import com.lms.backend.shared.value.SharedOrderStatus;
 import com.lms.backend.shared.value.SharedProofType;
 import com.lms.backend.shared.value.SharedScanResult;
@@ -182,6 +175,7 @@ public class AdminTemporaryTestToolService {
     private final AdminHeldPackageService adminTemporaryRunPrivacyCheckHeldPackageService;
     private final AdminRefundService adminTemporaryRunPrivacyCheckRefundService;
     private final JsonMapper adminTemporaryRunPrivacyCheckMapper;
+    private final PackageAssignments packageAssignments;
 
     /**
      * What it does: Receives the database and password helpers for the local test tools.
@@ -207,7 +201,7 @@ public class AdminTemporaryTestToolService {
             AdminDeliveryCaseService adminTemporaryRunPrivacyCheckDeliveryService,
             AdminHeldPackageService adminTemporaryRunPrivacyCheckHeldPackageService,
             AdminRefundService adminTemporaryRunPrivacyCheckRefundService,
-            JsonMapper adminTemporaryRunPrivacyCheckMapper,
+            JsonMapper adminTemporaryRunPrivacyCheckMapper, PackageAssignments packageAssignments,
             @Value("${lms.shared.bootstrap-admin-username:}") String adminTemporarySetUserStatusBootstrapUsername) {
         this.adminTemporaryTestUserRepository = adminTemporaryTestUserRepository;
         this.adminTemporaryCreateTestUserDatabase = adminTemporaryCreateTestUserDatabase;
@@ -231,6 +225,7 @@ public class AdminTemporaryTestToolService {
         this.adminTemporaryRunPrivacyCheckHeldPackageService = adminTemporaryRunPrivacyCheckHeldPackageService;
         this.adminTemporaryRunPrivacyCheckRefundService = adminTemporaryRunPrivacyCheckRefundService;
         this.adminTemporaryRunPrivacyCheckMapper = adminTemporaryRunPrivacyCheckMapper;
+        this.packageAssignments = packageAssignments;
     }
 
     // ===== SECTION 2: adminTemporaryViewTestMode =====
@@ -440,7 +435,7 @@ public class AdminTemporaryTestToolService {
     // ===== SECTION 8: adminTemporaryCreateWorkerWithActiveWork =====
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 2 needs both assigned picking tasks and separate open-list and package custody.
+    // Stage 2 needs assigned picking tasks, a waiting package and a held package.
     /**
      * What it does: Creates two test workers with four sample orders and saves them together.
      * Input: None.
@@ -448,6 +443,7 @@ public class AdminTemporaryTestToolService {
      */
     @Transactional
     public SharedMessageResponse adminTemporaryCreateWorkerWithActiveWork() {
+        packageAssignments.lock();
         // Reuse the same client and workers across the sample orders in this fixture.
         String adminTemporaryCreateWorkerWithActiveWorkWarehousePassword =
                 SharedPasswordRule.sharedCreateTemporaryPassword();
@@ -466,31 +462,7 @@ public class AdminTemporaryTestToolService {
         String adminTemporaryCreateWorkerWithActiveWorkShippedReference = adminTemporaryCreateSampleOrder(
                 SharedOrderStatus.SHIPPED, clientUserID, warehouseWorkerUserID, deliveryWorkerUserID);
         String adminTemporaryCreateWorkerWithActiveWorkReadyForPickupReference = adminTemporaryCreateSampleOrder(
-                SharedOrderStatus.READY_FOR_PICKUP, clientUserID, warehouseWorkerUserID, null);
-
-        // Claim a separate list without handing its package to the Delivery Worker.
-        Long pickupListID = adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO pickup_list
-                    (list_qr_code, created_by_worker_id, status, claimed_by_delivery_user_id, claimed_at)
-                VALUES (:listQRCode, :warehouseWorkerUserID, :status, :deliveryWorkerUserID, NOW())
-                RETURNING pickup_list_id
-                """)
-                .param("listQRCode", adminTemporaryCreateWorkerWithActiveWorkReadyForPickupReference + "-LIST")
-                .param("warehouseWorkerUserID", warehouseWorkerUserID)
-                .param("status", SHARED_PICKUP_LIST_STATUS_OPEN)
-                .param("deliveryWorkerUserID", deliveryWorkerUserID)
-                .query(Long.class).single();
-        adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO pickup_list_item (pickup_list_id, package_id, collection_outcome)
-                SELECT :pickupListID, package.package_id, :collectionOutcome
-                FROM delivery_package package
-                JOIN customer_order orders ON orders.order_id = package.order_id
-                WHERE orders.order_reference = :orderReference
-                """)
-                .param("pickupListID", pickupListID)
-                .param("collectionOutcome", SHARED_COLLECTION_OUTCOME_PENDING)
-                .param("orderReference", adminTemporaryCreateWorkerWithActiveWorkReadyForPickupReference)
-                .update();
+                SharedOrderStatus.READY_FOR_PICKUP, clientUserID, warehouseWorkerUserID, deliveryWorkerUserID);
 
         // Separate each password from the next label with a space for clean copying.
         return new SharedMessageResponse("Warehouse Worker: test_warehouse_" + warehouseWorkerUserID
@@ -500,7 +472,7 @@ public class AdminTemporaryTestToolService {
                 + " | Delivery Worker: test_delivery_" + deliveryWorkerUserID
                 + ". Temporary password: " + adminTemporaryCreateWorkerWithActiveWorkDeliveryPassword
                 + " | Held package order: " + adminTemporaryCreateWorkerWithActiveWorkShippedReference
-                + " | Open pickup list order: " + adminTemporaryCreateWorkerWithActiveWorkReadyForPickupReference + ".");
+                + " | Waiting package order: " + adminTemporaryCreateWorkerWithActiveWorkReadyForPickupReference + ".");
     }
 
     // ===== SECTION 9: adminTemporaryCreatePickingScanRow =====
@@ -688,18 +660,17 @@ public class AdminTemporaryTestToolService {
     // TEMPORARY TEST CODE - remove before integration
     // Stage 5 creates a complete set for Orders and its detail pages.
     /**
-     * What it does: Creates one order in each of the ten statuses in the same transaction.
-     * Input: None. The signed-in Admin is the resolver of the sample redelivery request.
+     * What it does: Creates one order in each status in the same transaction.
+     * Input: None.
      * Output: A shared message listing each new order reference and its status.
      */
     @Transactional
     public SharedMessageResponse adminTemporaryCreateSampleOrderSet() {
-        Long adminTemporaryCreateSampleOrderSetAdminUserID = adminTemporaryCreateSampleOrderSetCurrentUserReader
-                .sharedReadCurrentUser().userID();
+        packageAssignments.lock();
         StringJoiner adminTemporaryCreateSampleOrderSetMessage = new StringJoiner(", ", "Created sample orders. ", ".");
         for (SharedOrderStatus orderStatus : SharedOrderStatus.values()) {
             String orderReference = adminTemporaryCreateSampleOrder(
-                    orderStatus, null, null, null, adminTemporaryCreateSampleOrderSetAdminUserID);
+                    orderStatus, null, null, null);
             String adminTemporaryCreateSampleOrderSetStatusWord = orderStatus.name().replace('_', ' ')
                     .toLowerCase(Locale.ROOT);
             adminTemporaryCreateSampleOrderSetMessage.add(orderReference + " ("
@@ -817,34 +788,21 @@ public class AdminTemporaryTestToolService {
     // ===== SECTION 17: adminTemporaryCreateFailedDeliveryCase =====
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 7 needs controllable ages for the failed-delivery flags and the manual decision actions.
+    // Stage 7 needs examples at each failed-delivery stage.
     /**
-     * What it does: Builds a failed delivery case and optionally records a return and a tracking-page request.
-     * Input: The number of failed attempts, return confirmation, days since return and desired client request.
-     * Output: The new order reference and pending request number if created, or an input error.
+     * What it does: Builds a failed delivery case with the chosen number of attempts and stage.
+     * Input: The failure count and delivery case stage.
+     * Output: The new order reference or an input error.
      */
     @Transactional
     public SharedMessageResponse adminTemporaryCreateFailedDeliveryCase(
             AdminTemporaryCreateFailedDeliveryCaseRequest adminTemporaryCreateFailedDeliveryCaseRequest) {
-        // Check the fixture ranges before allocating the order and its related accounts.
-        adminTemporaryCheckFailedDeliveryCaseInput(adminTemporaryCreateFailedDeliveryCaseRequest);
-        String orderReference = adminTemporaryCreateSampleOrder(SharedOrderStatus.DELIVERY_FAILED, null, null, null,
-                null, adminTemporaryCreateFailedDeliveryCaseRequest);
-        String adminTemporaryCreateFailedDeliveryCaseMessage = "Created failed delivery case for order "
-                + orderReference + ".";
-        String instructionType =
-                adminTemporaryCreateFailedDeliveryCaseRequest.adminTemporaryCreateFailedDeliveryCaseClientRequest();
-        if ("NONE".equals(instructionType)) {
-            return new SharedMessageResponse(adminTemporaryCreateFailedDeliveryCaseMessage);
-        }
-
-        Long instructionID = adminTemporaryCreateTestUserDatabase.sql("""
-                SELECT instruction.instruction_id
-                FROM client_instruction instruction JOIN customer_order orders ON orders.order_id = instruction.order_id
-                WHERE orders.order_reference = :orderReference
-                """).param("orderReference", orderReference).query(Long.class).single();
-        return new SharedMessageResponse(adminTemporaryCreateFailedDeliveryCaseMessage + " Request number: "
-                + instructionID + ".");
+        int failures = adminTemporaryCheckFailedDeliveryCaseInput(adminTemporaryCreateFailedDeliveryCaseRequest);
+        packageAssignments.lock();
+        String orderReference = adminTemporaryCreateSampleOrder(
+                adminTemporaryCreateFailedDeliveryCaseRequest.adminTemporaryCreateFailedDeliveryCaseStage(),
+                null, null, null, failures);
+        return new SharedMessageResponse("Created failed delivery case for order " + orderReference + ".");
     }
 
     // ===== SECTION 18: adminTemporaryCreateHeldPackage =====
@@ -866,6 +824,7 @@ public class AdminTemporaryTestToolService {
                     "Choose Shipped or Out for delivery.");
         }
 
+        packageAssignments.lock();
         // An empty username leaves the builder to create a test worker; otherwise confirm the named worker's state.
         String username = adminTemporaryCreateHeldPackageRequest.adminTemporaryCreateHeldPackageWorkerUsername();
         Long deliveryWorkerUserID = null;
@@ -1124,16 +1083,26 @@ public class AdminTemporaryTestToolService {
         if (!"REMOVE".equals(adminTemporaryRemoveAllTestDataRequest.adminTemporaryRemoveAllTestDataConfirmText())) {
             throw new SharedRuleException(HttpStatus.BAD_REQUEST, "SHARED_INPUT_INVALID", "Type REMOVE to confirm.");
         }
+        packageAssignments.lock();
         long userID = adminTemporaryCreateSampleOrderSetCurrentUserReader.sharedReadCurrentUser().userID();
 
-        // List the 25 tables explicitly so the cleanup cannot cascade into accounts or future tables.
-        adminTemporaryCreateTestUserDatabase.sql("""
+        // List the tables explicitly so the cleanup cannot cascade into accounts or future tables.
+        String truncate = """
                 TRUNCATE TABLE audit_log, security_log, notification, stock_movement, delivery_proof,
                     delivery_attempt, package_custody_event, delivery_assignment_history, pickup_list_item,
                     pickup_list, delivery_package, client_instruction, picking_scan_history,
                     picking_assignment_history, picking_task, shortage_case, stock_reservation, refund,
-                    payment, order_delivery_detail, order_item, customer_order, inventory, product, client_profile
-                """).update();
+                    payment, order_delivery_detail, order_item, customer_order, inventory, product, client_profile,
+                    client_order_idempotency, delivery_return_receipt, delivery_return_line, delivery_operation_result,
+                    delivery_retained_attempt, warehouse_picking_command, warehouse_command, client_test_payment
+                """;
+        for (String stripeTable : List.of("client_stripe_checkout", "client_stripe_event")) {
+            if (adminTemporaryCreateTestUserDatabase.sql("SELECT to_regclass(:table) IS NOT NULL")
+                    .param("table", "public." + stripeTable).query(Boolean.class).single()) {
+                truncate += ", " + stripeTable;
+            }
+        }
+        adminTemporaryCreateTestUserDatabase.sql(truncate).update();
 
         // Keep the active Admin even when that account was made by a test tool.
         adminTemporaryCreateTestUserDatabase.sql("""
@@ -1149,7 +1118,7 @@ public class AdminTemporaryTestToolService {
     // ===== SECTION 23: adminTemporaryCreateSampleOrder =====
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 2 builds matching order, stock, picking and pickup fixtures in one transaction.
+    // The test tools build matching order, stock, picking and package fixtures in one transaction.
     /**
      * What it does: Builds an order fixture for the Stage 2 and Stage 3 tools.
      * Input: Status plus optional Client, Warehouse Worker and Delivery Worker account IDs.
@@ -1162,30 +1131,15 @@ public class AdminTemporaryTestToolService {
     }
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 5 extends the shared builder with delivery attempts, returns, proofs and refunds.
-    /**
-     * What it does: Builds the shared order fixture with the rows needed by the requested status.
-     * Input: Order status, optional client and worker IDs, and the Admin ID for an approved redelivery.
-     * Output: The order reference. The caller starts the transaction before creating the fixture.
-     * Placeholder: PI-05, the fixture uses the current shared status and type words.
-     */
-    private String adminTemporaryCreateSampleOrder(SharedOrderStatus orderStatus, Long clientUserID,
-            Long warehouseWorkerUserID, Long deliveryWorkerUserID, Long adminTemporaryCreateSampleOrderAdminUserID) {
-        return adminTemporaryCreateSampleOrder(orderStatus, clientUserID, warehouseWorkerUserID, deliveryWorkerUserID,
-                adminTemporaryCreateSampleOrderAdminUserID, null);
-    }
-
-    // TEMPORARY TEST CODE - remove before integration
-    // Stage 7 reuses the shared builder and supplies a failed delivery's attempt, return and request setup.
+    // The failed-delivery tool can supply a specific attempt count.
     /**
      * What it does: Builds the rows of a sample order with an optional custom failure history.
-     * Input: Order status, optional client and worker IDs, optional deciding Admin, and optional failure setup.
+     * Input: Order status, optional client and worker IDs, and an optional failure count.
      * Output: The order reference. The caller starts the transaction before creating the fixture.
      * Placeholder: PI-05, the fixture uses the current shared status and type words.
      */
     private String adminTemporaryCreateSampleOrder(SharedOrderStatus orderStatus, Long clientUserID,
-            Long warehouseWorkerUserID, Long deliveryWorkerUserID, Long adminTemporaryCreateSampleOrderAdminUserID,
-            AdminTemporaryCreateFailedDeliveryCaseRequest adminTemporaryCreateSampleOrderFailureSetup) {
+            Long warehouseWorkerUserID, Long deliveryWorkerUserID, Integer failureCount) {
         // Work out which steps this status has reached before inserting any rows.
         // PLACEHOLDER INPUT PI-05
         // From: The other roles.
@@ -1195,12 +1149,16 @@ public class AdminTemporaryTestToolService {
             case AWAITING_PAYMENT, CANCELLED -> null;
             case READY_FOR_PICKING -> SHARED_PICKING_TASK_STATUS_PENDING;
             case PICKING -> SHARED_PICKING_TASK_STATUS_IN_PROGRESS;
-            case READY_FOR_PICKUP, SHIPPED, OUT_FOR_DELIVERY, DELIVERY_FAILED, READY_FOR_REDELIVERY, DELIVERED ->
+            case PICKING_FAILED -> SHARED_PICKING_TASK_STATUS_FAILED;
+            case READY_FOR_PICKUP, SHIPPED, OUT_FOR_DELIVERY, DELIVERY_FAILED, AWAITING_WAREHOUSE,
+                    READY_FOR_REDELIVERY, RETURN_DAMAGED, DELIVERED ->
                 SHARED_PICKING_TASK_STATUS_PACKED;
         };
         boolean adminTemporaryCreateSampleOrderIsPicking = orderStatus == SharedOrderStatus.PICKING;
+        boolean pickingFailed = orderStatus == SharedOrderStatus.PICKING_FAILED;
         boolean adminTemporaryCreateSampleOrderIsShipped = switch (orderStatus) {
-            case SHIPPED, OUT_FOR_DELIVERY, DELIVERY_FAILED, READY_FOR_REDELIVERY, DELIVERED -> true;
+            case SHIPPED, OUT_FOR_DELIVERY, DELIVERY_FAILED, AWAITING_WAREHOUSE,
+                    READY_FOR_REDELIVERY, RETURN_DAMAGED, DELIVERED -> true;
             default -> false;
         };
         boolean adminTemporaryCreateSampleOrderIsDelivered = orderStatus == SharedOrderStatus.DELIVERED;
@@ -1212,7 +1170,7 @@ public class AdminTemporaryTestToolService {
             clientUserID = adminTemporaryCreateTestUser(SharedUserRole.CLIENT,
                     SharedPasswordRule.sharedCreateTemporaryPassword());
         }
-        if (adminTemporaryCreateSampleOrderHasAssignment && warehouseWorkerUserID == null) {
+        if ((adminTemporaryCreateSampleOrderHasAssignment || pickingFailed) && warehouseWorkerUserID == null) {
             warehouseWorkerUserID = adminTemporaryCreateTestUser(SharedUserRole.WAREHOUSE_WORKER,
                     SharedPasswordRule.sharedCreateTemporaryPassword());
         }
@@ -1238,22 +1196,14 @@ public class AdminTemporaryTestToolService {
         String adminTemporaryCreateSampleOrderMugSKU = "TEST-MUG-" + adminTemporaryCreateSampleOrderReferenceNumber;
         String adminTemporaryCreateSampleOrderPenSKU = "TEST-PEN-" + adminTemporaryCreateSampleOrderReferenceNumber;
 
-        // Place the packed order in the past when the delivery fixture needs an older return.
+        // Leave room between collection and the failed attempts in a case with multiple attempts.
         OffsetDateTime adminTemporaryCreateSampleOrderCurrentTime = adminTemporaryCreateTestUserDatabase
                 .sql("SELECT NOW()").query(OffsetDateTime.class).single();
-        OffsetDateTime adminTemporaryCreateSampleOrderFailureFinishTime = adminTemporaryCreateSampleOrderCurrentTime;
-        if (adminTemporaryCreateSampleOrderFailureSetup != null
-                && Boolean.TRUE.equals(adminTemporaryCreateSampleOrderFailureSetup
-                        .adminTemporaryCreateFailedDeliveryCaseIsReturned())) {
-            adminTemporaryCreateSampleOrderFailureFinishTime = adminTemporaryCreateSampleOrderCurrentTime.minusDays(
-                    adminTemporaryCreateSampleOrderFailureSetup.adminTemporaryCreateFailedDeliveryCaseDaysSinceReturn()
-                            .longValueExact());
-        }
         OffsetDateTime createdTime = adminTemporaryCreateSampleOrderIsDelivered
                 ? adminTemporaryCreateSampleOrderCurrentTime.minusHours(25)
                 : adminTemporaryCreateSampleOrderCurrentTime;
-        if (adminTemporaryCreateSampleOrderFailureSetup != null) {
-            createdTime = adminTemporaryCreateSampleOrderFailureFinishTime.minusHours(3);
+        if (failureCount != null) {
+            createdTime = adminTemporaryCreateSampleOrderCurrentTime.minusHours(3);
         }
         OffsetDateTime adminTemporaryCreateSampleOrderPaymentTime = adminTemporaryCreateSampleOrderIsDelivered
                 ? createdTime.plusMinutes(15) : createdTime;
@@ -1264,7 +1214,7 @@ public class AdminTemporaryTestToolService {
         OffsetDateTime adminTemporaryCreateSampleOrderPickupTime = adminTemporaryCreateSampleOrderIsDelivered
                 ? adminTemporaryCreateSampleOrderCurrentTime.minusMinutes(45)
                 : adminTemporaryCreateSampleOrderCurrentTime;
-        if (adminTemporaryCreateSampleOrderFailureSetup != null) {
+        if (failureCount != null) {
             adminTemporaryCreateSampleOrderPickupTime = createdTime.plusHours(1);
         }
 
@@ -1360,11 +1310,15 @@ public class AdminTemporaryTestToolService {
                 .param("pickingTime", adminTemporaryCreateSampleOrderPickingTime)
                 .param("packingTime", adminTemporaryCreateSampleOrderPackingTime)
                 .param("isPacked", adminTemporaryCreateSampleOrderIsPacked).query(Long.class).single();
+        if (pickingFailed) {
+            adminTemporaryRecordMissingPick(orderID, pickingTaskID, paymentID, warehouseWorkerUserID,
+                    adminTemporaryCreateSampleOrderMugSKU, adminTemporaryCreateSampleOrderCurrentTime);
+        }
         if (!adminTemporaryCreateSampleOrderHasAssignment) {
             return orderReference;
         }
 
-        // The first mug scan is accepted, and packing ends the assignment.
+        // Record accepted scans and end the assignment when packing is complete.
         adminTemporaryCreateTestUserDatabase.sql("""
                 INSERT INTO picking_assignment_history (picking_task_id, worker_user_id, assigned_at, ended_at)
                 VALUES (:pickingTaskID, :warehouseWorkerUserID, :pickingTime,
@@ -1381,14 +1335,14 @@ public class AdminTemporaryTestToolService {
                 SELECT :pickingTaskID, item.order_item_id, :warehouseWorkerUserID, product.sku,
                        :scanResult, :pickingTime
                 FROM order_item item JOIN product ON product.product_id = item.product_id
-                WHERE item.order_id = :orderID AND product.sku = :mugSKU
+                CROSS JOIN LATERAL generate_series(1, item.picked_quantity)
+                WHERE item.order_id = :orderID
                 """)
                 .param("pickingTaskID", pickingTaskID)
                 .param("warehouseWorkerUserID", warehouseWorkerUserID)
                 .param("scanResult", SharedScanResult.ACCEPTED.name())
                 .param("pickingTime", adminTemporaryCreateSampleOrderPickingTime)
-                .param("orderID", orderID)
-                .param("mugSKU", adminTemporaryCreateSampleOrderMugSKU).update();
+                .param("orderID", orderID).update();
         if (!adminTemporaryCreateSampleOrderIsPacked) {
             return orderReference;
         }
@@ -1396,8 +1350,11 @@ public class AdminTemporaryTestToolService {
         // Packing produces a parcel. Its custody changes only on collection.
         Long packageID = adminTemporaryCreateTestUserDatabase.sql("""
                 INSERT INTO delivery_package
-                    (order_id, package_qr_code, custody_status, current_handler_user_id, created_at)
-                VALUES (:orderID, :packageQRCode, :custodyStatus, :handlerUserID, :packingTime)
+                    (order_id, package_qr_code, custody_status, current_handler_user_id, created_at,
+                     assigned_delivery_user_id, assigned_at, delivery_detail_id)
+                VALUES (:orderID, :packageQRCode, :custodyStatus, :handlerUserID, :packingTime,
+                        :handlerUserID, CASE WHEN :collected THEN CAST(:packingTime AS timestamptz) END,
+                        CASE WHEN :collected THEN CAST(:deliveryDetailID AS bigint) END)
                 RETURNING package_id
                 """)
                 .param("orderID", orderID)
@@ -1406,42 +1363,16 @@ public class AdminTemporaryTestToolService {
                         ? SHARED_CUSTODY_STATUS_DELIVERY : SHARED_CUSTODY_STATUS_WAREHOUSE)
                 .param("handlerUserID", adminTemporaryCreateSampleOrderIsShipped ? deliveryWorkerUserID : null)
                 .param("packingTime", adminTemporaryCreateSampleOrderPackingTime)
+                .param("collected", adminTemporaryCreateSampleOrderIsShipped)
+                .param("deliveryDetailID", deliveryDetailID)
                 .query(Long.class).single();
         if (!adminTemporaryCreateSampleOrderIsShipped) {
+            packageAssignments.assign(packageID, null, deliveryWorkerUserID);
             return orderReference;
         }
 
-        // Record the collected parcel and the custody event on a closed list.
-        Long pickupListID = adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO pickup_list
-                    (list_qr_code, created_by_worker_id, status, claimed_by_delivery_user_id, created_at, claimed_at)
-                VALUES (:listQRCode, :warehouseWorkerUserID, :status, :deliveryWorkerUserID, :pickupTime, :pickupTime)
-                RETURNING pickup_list_id
-                """)
-                .param("listQRCode", orderReference + "-LIST")
-                .param("warehouseWorkerUserID", warehouseWorkerUserID)
-                .param("status", SHARED_PICKUP_LIST_STATUS_CLOSED)
-                .param("deliveryWorkerUserID", deliveryWorkerUserID)
-                .param("pickupTime", adminTemporaryCreateSampleOrderPickupTime)
-                .query(Long.class).single();
-        adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO pickup_list_item (pickup_list_id, package_id, collection_outcome, collected_at)
-                VALUES (:pickupListID, :packageID, :collectionOutcome, :pickupTime)
-                """)
-                .param("pickupListID", pickupListID)
-                .param("packageID", packageID)
-                .param("pickupTime", adminTemporaryCreateSampleOrderPickupTime)
-                .param("collectionOutcome", SHARED_COLLECTION_OUTCOME_COLLECTED).update();
-        Long pickupCustodyEventID = adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO package_custody_event (package_id, event_type, actor_user_id, pickup_list_id, event_time)
-                VALUES (:packageID, :eventType, :deliveryWorkerUserID, :pickupListID, :pickupTime)
-                RETURNING custody_event_id
-                """)
-                .param("packageID", packageID)
-                .param("eventType", SHARED_CUSTODY_EVENT_PICKED_UP)
-                .param("deliveryWorkerUserID", deliveryWorkerUserID)
-                .param("pickupTime", adminTemporaryCreateSampleOrderPickupTime)
-                .param("pickupListID", pickupListID).query(Long.class).single();
+        Long pickupCustodyEventID = adminTemporaryRecordSampleCustody(packageID, SHARED_CUSTODY_EVENT_PICKED_UP,
+                deliveryWorkerUserID, adminTemporaryCreateSampleOrderPickupTime);
 
         // The collected quantities leave the warehouse and no longer count as reserved.
         adminTemporaryCreateTestUserDatabase.sql("""
@@ -1451,27 +1382,51 @@ public class AdminTemporaryTestToolService {
                 .param("paymentID", paymentID)
                 .param("pickupTime", adminTemporaryCreateSampleOrderPickupTime).update();
         adminTemporaryCreateTestUserDatabase.sql("""
-                UPDATE inventory
-                SET physical_stock = physical_stock - item.quantity,
-                    reserved_stock = reserved_stock - item.quantity,
-                    updated_at = NOW()
-                FROM order_item item
-                WHERE item.order_id = :orderID AND item.product_id = inventory.product_id
-                """).param("orderID", orderID).update();
+                WITH balance AS (
+                    UPDATE inventory stock SET physical_stock = stock.physical_stock - item.quantity,
+                        reserved_stock = stock.reserved_stock - item.quantity, updated_at = NOW()
+                    FROM order_item item
+                    WHERE item.order_id = :orderID AND item.product_id = stock.product_id
+                    RETURNING stock.product_id, item.quantity, stock.physical_stock
+                )
+                INSERT INTO stock_movement (product_id, order_id, package_id, custody_event_id, actor_user_id,
+                    movement_type, quantity_delta, reserved_delta, units, physical_before, physical_after, event_time)
+                SELECT product_id, :orderID, :packageID, :eventID, :workerID, 'PICKUP', -quantity, -quantity,
+                    quantity, physical_stock + quantity, physical_stock, :pickupTime FROM balance
+                """).param("orderID", orderID).param("packageID", packageID).param("eventID", pickupCustodyEventID)
+                .param("workerID", deliveryWorkerUserID).param("pickupTime", adminTemporaryCreateSampleOrderPickupTime)
+                .update();
 
         // Orders beyond collection have a delivery attempt, and a redelivery example also has a recorded return.
-        if (adminTemporaryCreateSampleOrderFailureSetup != null) {
-            adminTemporaryCreateFailedDeliveryCase(orderID, paymentID, packageID, deliveryDetailID, clientUserID,
-                    warehouseWorkerUserID, deliveryWorkerUserID, pickupCustodyEventID,
-                    adminTemporaryCreateSampleOrderFailureFinishTime, adminTemporaryCreateSampleOrderFailureSetup);
+        Long lastAttempt = null;
+        if (failureCount != null) {
+            lastAttempt = adminTemporaryCreateSampleFailures(packageID, deliveryDetailID, deliveryWorkerUserID,
+                    pickupCustodyEventID, adminTemporaryCreateSampleOrderCurrentTime, failureCount);
         } else if (orderStatus != SharedOrderStatus.SHIPPED) {
-            adminTemporaryCreateSampleDeliveryAttempt(orderStatus, packageID, deliveryDetailID, deliveryWorkerUserID,
+            lastAttempt = adminTemporaryCreateSampleDeliveryAttempt(orderStatus, packageID, deliveryDetailID, deliveryWorkerUserID,
                     pickupCustodyEventID, adminTemporaryCreateSampleOrderCurrentTime);
         }
-        if (orderStatus == SharedOrderStatus.READY_FOR_REDELIVERY) {
-            adminTemporaryCreateSampleRedelivery(orderID, paymentID, packageID, deliveryDetailID, clientUserID,
-                    warehouseWorkerUserID, deliveryWorkerUserID, adminTemporaryCreateSampleOrderAdminUserID,
-                    adminTemporaryCreateSampleOrderCurrentTime);
+        switch (orderStatus) {
+            case AWAITING_WAREHOUSE, READY_FOR_REDELIVERY, RETURN_DAMAGED -> {
+                Long returnID = adminTemporaryReportSampleReturn(packageID, pickupCustodyEventID, lastAttempt,
+                        deliveryWorkerUserID, adminTemporaryCreateSampleOrderCurrentTime);
+                if (orderStatus != SharedOrderStatus.AWAITING_WAREHOUSE) {
+                    adminTemporaryCheckSampleReturn(orderID, paymentID, packageID, returnID, warehouseWorkerUserID,
+                            orderStatus, adminTemporaryCreateSampleOrderMugSKU, adminTemporaryCreateSampleOrderCurrentTime);
+                    if (orderStatus == SharedOrderStatus.READY_FOR_REDELIVERY) {
+                        packageAssignments.assign(packageID, deliveryWorkerUserID, null);
+                    }
+                }
+            }
+            case DELIVERED -> {
+                adminTemporaryRecordSampleCustody(packageID, "DELIVERED", deliveryWorkerUserID,
+                        adminTemporaryCreateSampleOrderCurrentTime);
+                adminTemporaryCreateTestUserDatabase.sql("""
+                        UPDATE delivery_package SET custody_status = 'RECIPIENT', current_handler_user_id = NULL
+                        WHERE package_id = :packageID
+                        """).param("packageID", packageID).update();
+            }
+            default -> { }
         }
         return orderReference;
     }
@@ -1496,100 +1451,44 @@ public class AdminTemporaryTestToolService {
     }
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 7 fixture counts and days have fixed whole-number ranges.
-    /**
-     * What it does: Validates the failed-delivery tool's input before creating any fixture rows.
-     * Input: The test tool request.
-     * Output: None. Throws a bad-input error for invalid choices or a missing return flag.
-     */
-    private void adminTemporaryCheckFailedDeliveryCaseInput(
-            AdminTemporaryCreateFailedDeliveryCaseRequest adminTemporaryCheckFailedDeliveryCaseRequest) {
-        BigDecimal adminTemporaryCheckFailedDeliveryCaseFailureCount =
-                adminTemporaryCheckFailedDeliveryCaseRequest.adminTemporaryCreateFailedDeliveryCaseFailureCount();
-        BigDecimal adminTemporaryCheckFailedDeliveryCaseDaysSinceReturn =
-                adminTemporaryCheckFailedDeliveryCaseRequest.adminTemporaryCreateFailedDeliveryCaseDaysSinceReturn();
-        if (adminTemporaryCheckFailedDeliveryCaseFailureCount == null
-                || adminTemporaryCheckFailedDeliveryCaseFailureCount.stripTrailingZeros().scale() > 0
-                || adminTemporaryCheckFailedDeliveryCaseFailureCount.compareTo(BigDecimal.ONE) < 0
-                || adminTemporaryCheckFailedDeliveryCaseFailureCount.compareTo(BigDecimal.valueOf(5)) > 0
-                || adminTemporaryCheckFailedDeliveryCaseDaysSinceReturn == null
-                || adminTemporaryCheckFailedDeliveryCaseDaysSinceReturn.stripTrailingZeros().scale() > 0
-                || adminTemporaryCheckFailedDeliveryCaseDaysSinceReturn.signum() < 0
-                || adminTemporaryCheckFailedDeliveryCaseDaysSinceReturn.compareTo(BigDecimal.valueOf(30)) > 0) {
+    // Stage 7 uses a failure count and one of the Delivery case stages.
+    private int adminTemporaryCheckFailedDeliveryCaseInput(AdminTemporaryCreateFailedDeliveryCaseRequest request) {
+        BigDecimal failureCount = request.adminTemporaryCreateFailedDeliveryCaseFailureCount();
+        if (failureCount == null || failureCount.stripTrailingZeros().scale() > 0
+                || failureCount.compareTo(BigDecimal.ONE) < 0 || failureCount.compareTo(BigDecimal.valueOf(5)) > 0) {
             throw new SharedRuleException(HttpStatus.BAD_REQUEST, "SHARED_INPUT_INVALID",
-                    "Enter 1 to 5 failures and 0 to 30 days as whole numbers.");
+                    "Enter 1 to 5 failures as a whole number.");
         }
-
-        String instructionType =
-                adminTemporaryCheckFailedDeliveryCaseRequest.adminTemporaryCreateFailedDeliveryCaseClientRequest();
-        if (!"NONE".equals(instructionType) && !SHARED_INSTRUCTION_TYPE_REDELIVER.equals(instructionType)
-                && !SHARED_INSTRUCTION_TYPE_CANCEL.equals(instructionType)) {
-            throw new SharedRuleException(HttpStatus.BAD_REQUEST, "SHARED_INPUT_INVALID", "Choose a client request.");
-        }
-        if (adminTemporaryCheckFailedDeliveryCaseRequest.adminTemporaryCreateFailedDeliveryCaseIsReturned() == null) {
+        SharedOrderStatus stage = request.adminTemporaryCreateFailedDeliveryCaseStage();
+        if (stage != SharedOrderStatus.DELIVERY_FAILED && stage != SharedOrderStatus.AWAITING_WAREHOUSE
+                && stage != SharedOrderStatus.READY_FOR_REDELIVERY && stage != SharedOrderStatus.RETURN_DAMAGED) {
             throw new SharedRuleException(HttpStatus.BAD_REQUEST, "SHARED_INPUT_INVALID",
-                    "Choose whether the package returned to Warehouse.");
+                    "Choose a failed delivery stage.");
         }
+        return failureCount.intValueExact();
     }
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 7 creates synthetic failed attempts and time-controlled returns on the sample package.
-    /**
-     * What it does: Records failed attempts, an optional intact return and an optional pending client request.
-     * Input: IDs of the sample order and its related rows, the finish time and the requested failure setup.
-     * Output: None. Every history row belongs to the same order and its saved delivery details.
-     * Placeholder: PI-05, the fixture uses the shared failure, reservation, instruction and custody words.
-     */
-    private void adminTemporaryCreateFailedDeliveryCase(Long orderID, Long paymentID, Long packageID,
-            Long deliveryDetailID, Long clientUserID, Long warehouseWorkerUserID, Long deliveryWorkerUserID,
-            Long pickupCustodyEventID, OffsetDateTime adminTemporaryCreateFailedDeliveryCaseFinishTime,
-            AdminTemporaryCreateFailedDeliveryCaseRequest adminTemporaryCreateFailedDeliveryCaseRequest) {
-        // Failures finish in order, all after the recorded pickup and before any return.
-        // PLACEHOLDER INPUT PI-05
-        // From: Delivery and Client.
-        // What: Shared attempt outcomes, failure reasons and client-request states.
-        // How to use: Take the current stored words from SharedPlaceholderWord.
-        adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO delivery_attempt
-                    (package_id, delivery_detail_id, delivery_worker_user_id, pickup_custody_event_id,
-                     start_time, end_time, outcome, failure_reason, internal_note)
-                SELECT :packageID, :deliveryDetailID, :deliveryWorkerUserID, :pickupCustodyEventID,
-                       :attemptTime - number * INTERVAL '15 minutes' - INTERVAL '5 minutes',
-                       :attemptTime - number * INTERVAL '15 minutes',
-                       :outcome, :failureReason, 'Nobody answered the door'
-                FROM generate_series(:failureCount - 1, 0, -1) AS number
+    // Record all failed attempts in the same pickup cycle and return the latest attempt.
+    private Long adminTemporaryCreateSampleFailures(Long packageID, Long deliveryDetailID, Long workerID,
+            Long pickupEventID, OffsetDateTime finishTime, int failureCount) {
+        return adminTemporaryCreateTestUserDatabase.sql("""
+                WITH attempts AS (
+                    INSERT INTO delivery_attempt (package_id, delivery_detail_id, delivery_worker_user_id,
+                        pickup_custody_event_id, start_time, end_time, outcome, failure_reason, internal_note, delivery_managed)
+                    SELECT :packageID, :deliveryDetailID, :workerID, :pickupEventID,
+                           :attemptTime - number * INTERVAL '15 minutes' - INTERVAL '5 minutes',
+                           :attemptTime - number * INTERVAL '15 minutes',
+                           :outcome, :failureReason, 'Nobody answered the door', TRUE
+                    FROM generate_series(:failureCount - 1, 0, -1) AS number
+                    RETURNING delivery_attempt_id, end_time
+                )
+                SELECT delivery_attempt_id FROM attempts ORDER BY end_time DESC LIMIT 1
                 """).param("packageID", packageID).param("deliveryDetailID", deliveryDetailID)
-                .param("deliveryWorkerUserID", deliveryWorkerUserID).param("pickupCustodyEventID", pickupCustodyEventID)
-                .param("attemptTime", adminTemporaryCreateFailedDeliveryCaseFinishTime.minusMinutes(10))
-                .param("failureCount", adminTemporaryCreateFailedDeliveryCaseRequest
-                        .adminTemporaryCreateFailedDeliveryCaseFailureCount().intValueExact())
+                .param("workerID", workerID).param("pickupEventID", pickupEventID)
+                .param("attemptTime", finishTime.minusMinutes(10)).param("failureCount", failureCount)
                 .param("outcome", SHARED_ATTEMPT_OUTCOME_FAILED)
-                .param("failureReason", SHARED_FAILURE_REASON_CLIENT_NOT_HOME).update();
-
-        Long returnCustodyEventID = null;
-        if (Boolean.TRUE.equals(adminTemporaryCreateFailedDeliveryCaseRequest
-                .adminTemporaryCreateFailedDeliveryCaseIsReturned())) {
-            returnCustodyEventID = adminTemporaryConfirmSampleReturn(orderID, paymentID, packageID,
-                    warehouseWorkerUserID, deliveryWorkerUserID,
-                    adminTemporaryCreateFailedDeliveryCaseFinishTime.minusMinutes(2),
-                    adminTemporaryCreateFailedDeliveryCaseFinishTime);
-        }
-
-        // The missing return-event link is intentional for the approval refusal fixture.
-        String instructionType =
-                adminTemporaryCreateFailedDeliveryCaseRequest.adminTemporaryCreateFailedDeliveryCaseClientRequest();
-        if (!"NONE".equals(instructionType)) {
-            adminTemporaryCreateTestUserDatabase.sql("""
-                    INSERT INTO client_instruction
-                        (order_id, client_user_id, delivery_detail_id, return_custody_event_id,
-                         instruction_type, status, source)
-                    VALUES (:orderID, :clientUserID, :deliveryDetailID, :returnCustodyEventID,
-                            :instructionType, :status, :source)
-                    """).param("orderID", orderID).param("clientUserID", clientUserID)
-                    .param("deliveryDetailID", deliveryDetailID).param("returnCustodyEventID", returnCustodyEventID)
-                    .param("instructionType", instructionType).param("status", SHARED_INSTRUCTION_STATUS_PENDING)
-                    .param("source", SharedInstructionSource.TRACKING_PAGE.name()).update();
-        }
+                .param("failureReason", SHARED_FAILURE_REASON_CLIENT_NOT_HOME).query(Long.class).single();
     }
 
     // TEMPORARY TEST CODE - remove before integration
@@ -1625,7 +1524,7 @@ public class AdminTemporaryTestToolService {
      * Output: None. A delivered sample includes one photo and one signature record.
      * Placeholder: PI-05, the fixture uses the shared attempt outcomes and failure reason.
      */
-    private void adminTemporaryCreateSampleDeliveryAttempt(SharedOrderStatus orderStatus, Long packageID,
+    private Long adminTemporaryCreateSampleDeliveryAttempt(SharedOrderStatus orderStatus, Long packageID,
             Long deliveryDetailID, Long deliveryWorkerID, Long pickupCustodyEventID,
             OffsetDateTime adminTemporaryCreateSampleDeliveryAttemptCurrentTime) {
         // PLACEHOLDER INPUT PI-05
@@ -1634,7 +1533,7 @@ public class AdminTemporaryTestToolService {
         // How to use: Take the current stored words from SharedPlaceholderWord.
         String outcome = switch (orderStatus) {
             case OUT_FOR_DELIVERY -> SHARED_ATTEMPT_OUTCOME_IN_PROGRESS;
-            case DELIVERY_FAILED, READY_FOR_REDELIVERY -> SHARED_ATTEMPT_OUTCOME_FAILED;
+            case DELIVERY_FAILED, AWAITING_WAREHOUSE, READY_FOR_REDELIVERY, RETURN_DAMAGED -> SHARED_ATTEMPT_OUTCOME_FAILED;
             case DELIVERED -> SHARED_ATTEMPT_OUTCOME_DELIVERED;
             default -> throw new IllegalArgumentException("This order status does not have a sample attempt.");
         };
@@ -1654,9 +1553,9 @@ public class AdminTemporaryTestToolService {
         Long deliveryAttemptID = adminTemporaryCreateTestUserDatabase.sql("""
                 INSERT INTO delivery_attempt
                     (package_id, delivery_detail_id, delivery_worker_user_id, pickup_custody_event_id,
-                     start_time, end_time, outcome, failure_reason, internal_note)
+                     start_time, end_time, outcome, failure_reason, internal_note, delivery_managed)
                 VALUES (:packageID, :deliveryDetailID, :deliveryWorkerID, :pickupCustodyEventID, :startTime, :endTime,
-                        :outcome, :failureReason, :internalNote)
+                        :outcome, :failureReason, :internalNote, TRUE)
                 RETURNING delivery_attempt_id
                 """).param("packageID", packageID).param("deliveryDetailID", deliveryDetailID)
                 .param("deliveryWorkerID", deliveryWorkerID).param("pickupCustodyEventID", pickupCustodyEventID)
@@ -1666,97 +1565,137 @@ public class AdminTemporaryTestToolService {
         // The sample proof has a marker reference and no real attachment.
         if (orderStatus == SharedOrderStatus.DELIVERED) {
             adminTemporaryCreateTestUserDatabase.sql("""
-                    INSERT INTO delivery_proof (delivery_attempt_id, proof_type, proof_reference)
-                    VALUES (:deliveryAttemptID, :photoType, 'TEMPORARY-NO-FILE'),
-                           (:deliveryAttemptID, :signatureType, 'TEMPORARY-NO-FILE')
+                    INSERT INTO delivery_proof (delivery_attempt_id, proof_type, proof_reference, delivery_used_for_outcome)
+                    VALUES (:deliveryAttemptID, :photoType, 'TEMPORARY-NO-FILE', TRUE),
+                           (:deliveryAttemptID, :signatureType, 'TEMPORARY-NO-FILE', TRUE)
                     """).param("deliveryAttemptID", deliveryAttemptID)
                     .param("photoType", SharedProofType.PHOTO.name())
                     .param("signatureType", SharedProofType.SIGNATURE.name()).update();
         }
+        return deliveryAttemptID;
     }
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stage 5 shows the return and approval history of a redelivery order.
-    /**
-     * What it does: Records the synthetic return of an intact package and the client's approved redelivery request.
-     * Input: The order, payment, package, delivery-details version, Client, both workers, resolving Admin and return time.
-     * Output: None. The package is back in Warehouse and its original quantities are reserved again.
-     * Placeholder: PI-05, the fixture uses the currently shared custody, reservation and instruction words.
-     */
-    private void adminTemporaryCreateSampleRedelivery(Long orderID, Long paymentID, Long packageID,
-            Long deliveryDetailID, Long clientUserID, Long warehouseWorkerUserID, Long deliveryWorkerUserID,
-            Long resolvedByAdminID, OffsetDateTime adminTemporaryCreateSampleRedeliveryTime) {
-        Long returnCustodyEventID = adminTemporaryConfirmSampleReturn(orderID, paymentID, packageID,
-                warehouseWorkerUserID, deliveryWorkerUserID, adminTemporaryCreateSampleRedeliveryTime,
-                adminTemporaryCreateSampleRedeliveryTime);
-
-        // PLACEHOLDER INPUT PI-05
-        // From: Client.
-        // What: Approved redelivery state and request type.
-        // How to use: Take the current stored words from SharedPlaceholderWord.
+    // A sample picking failure leaves one missing mug out of stock and the good units held.
+    private void adminTemporaryRecordMissingPick(Long orderID, Long pickingTaskID, Long paymentID, Long workerID,
+            String sku, OffsetDateTime failedAt) {
         adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO client_instruction
-                    (order_id, client_user_id, delivery_detail_id, return_custody_event_id, instruction_type,
-                     status, source, resolved_by_admin_id, resolved_at)
-                VALUES (:orderID, :clientUserID, :deliveryDetailID, :returnCustodyEventID, :instructionType,
-                        :status, :source, :resolvedByAdminID, NOW())
-                """).param("orderID", orderID).param("clientUserID", clientUserID)
-                .param("deliveryDetailID", deliveryDetailID).param("returnCustodyEventID", returnCustodyEventID)
-                .param("instructionType", SHARED_INSTRUCTION_TYPE_REDELIVER)
-                .param("status", SHARED_INSTRUCTION_STATUS_APPROVED)
-                .param("source", SharedInstructionSource.TRACKING_PAGE.name())
-                .param("resolvedByAdminID", resolvedByAdminID).update();
+                UPDATE picking_task SET failed_at = :time, failed_by_user_id = :workerID,
+                    failure_reason = 'ITEMS_MISSING', failure_note = 'One unit was missing.'
+                WHERE picking_task_id = :taskID
+                """).param("time", failedAt).param("workerID", workerID).param("taskID", pickingTaskID).update();
+        adminTemporaryCreateTestUserDatabase.sql("""
+                WITH changed AS (
+                    UPDATE stock_reservation reservation SET quantity = reservation.quantity - 1
+                    FROM order_item item JOIN product ON product.product_id = item.product_id
+                    WHERE reservation.order_item_id = item.order_item_id AND item.order_id = :orderID
+                      AND reservation.payment_id = :paymentID AND product.sku = :sku
+                    RETURNING reservation.order_item_id, reservation.payment_id, reservation.reserved_at
+                )
+                INSERT INTO stock_reservation (order_item_id, payment_id, quantity, status, reserved_at, released_at)
+                SELECT order_item_id, payment_id, 1, 'RELEASED', reserved_at, :time FROM changed
+                """).param("orderID", orderID).param("paymentID", paymentID).param("sku", sku).param("time", failedAt)
+                .update();
+        adminTemporaryCreateTestUserDatabase.sql("""
+                WITH balance AS (
+                    UPDATE inventory stock SET physical_stock = stock.physical_stock - 1,
+                        reserved_stock = stock.reserved_stock - 1, updated_at = :time
+                    FROM product WHERE stock.product_id = product.product_id AND product.sku = :sku
+                    RETURNING stock.product_id, stock.physical_stock
+                )
+                INSERT INTO stock_movement (product_id, order_id, actor_user_id, movement_type, quantity_delta,
+                    reserved_delta, units, physical_before, physical_after, event_time, reason_code)
+                SELECT product_id, :orderID, :workerID, 'BROKEN', -1, -1, 1, physical_stock + 1,
+                    physical_stock, :time, 'MISSING' FROM balance
+                """).param("orderID", orderID).param("workerID", workerID).param("sku", sku).param("time", failedAt)
+                .update();
     }
 
     // TEMPORARY TEST CODE - remove before integration
-    // Stages 5 and 7 share the fixture steps that confirm an intact Warehouse return.
-    /**
-     * What it does: Returns a sample package intact and restores its reserved and physical quantities.
-     * Input: Order, payment, package and both workers, followed by the return request and receipt times.
-     * Output: The confirmed return event ID, for a request that uses this return.
-     * Placeholder: PI-05, the fixture uses the shared custody and reservation words.
-     */
-    private Long adminTemporaryConfirmSampleReturn(Long orderID, Long paymentID, Long packageID,
-            Long warehouseWorkerUserID, Long deliveryWorkerUserID,
-            OffsetDateTime adminTemporaryConfirmSampleReturnRequestedTime,
-            OffsetDateTime adminTemporaryConfirmSampleReturnReceivedTime) {
-        // PLACEHOLDER INPUT PI-05
-        // From: Delivery and Warehouse.
-        // What: Return event types, warehouse custody and held reservations.
-        // How to use: Take the current stored words from SharedPlaceholderWord.
-        adminTemporaryCreateTestUserDatabase.sql("""
+    private Long adminTemporaryRecordSampleCustody(long packageID, String eventType, long actorID,
+            OffsetDateTime time) {
+        return adminTemporaryCreateTestUserDatabase.sql("""
                 INSERT INTO package_custody_event (package_id, event_type, actor_user_id, event_time)
-                VALUES (:packageID, :eventType, :workerUserID, :eventTime)
-                """).param("packageID", packageID).param("eventType", SHARED_CUSTODY_EVENT_RETURN_REQUESTED)
-                .param("eventTime", adminTemporaryConfirmSampleReturnRequestedTime)
-                .param("workerUserID", deliveryWorkerUserID).update();
-        Long returnCustodyEventID = adminTemporaryCreateTestUserDatabase.sql("""
-                INSERT INTO package_custody_event (package_id, event_type, actor_user_id, event_time)
-                VALUES (:packageID, :eventType, :workerUserID, :eventTime)
-                RETURNING custody_event_id
-                """).param("packageID", packageID).param("eventType", SHARED_CUSTODY_EVENT_RETURN_RECEIVED)
-                .param("eventTime", adminTemporaryConfirmSampleReturnReceivedTime)
-                .param("workerUserID", warehouseWorkerUserID).query(Long.class).single();
+                VALUES (:packageID, :eventType, :actorID, :time) RETURNING custody_event_id
+                """).param("packageID", packageID).param("eventType", eventType)
+                .param("actorID", actorID).param("time", time).query(Long.class).single();
+    }
+
+    // TEMPORARY TEST CODE - remove before integration
+    // Report a return without removing custody from the Delivery Worker.
+    private Long adminTemporaryReportSampleReturn(Long packageID, Long pickupEventID, Long attemptID,
+            Long workerID, OffsetDateTime reportedAt) {
+        adminTemporaryRecordSampleCustody(packageID, SHARED_CUSTODY_EVENT_RETURN_REQUESTED, workerID, reportedAt);
+        return adminTemporaryCreateTestUserDatabase.sql("""
+                INSERT INTO delivery_return_receipt (package_id, pickup_event_id, delivery_attempt_id, failed_attempt,
+                    reported_by_user_id, reason, status, reported_at)
+                VALUES (:packageID, :pickupEventID, :attemptID, TRUE, :workerID, 'Recipient unavailable.',
+                    'AWAITING_WAREHOUSE', :time) RETURNING return_id
+                """).param("packageID", packageID).param("pickupEventID", pickupEventID)
+                .param("attemptID", attemptID).param("workerID", workerID).param("time", reportedAt)
+                .query(Long.class).single();
+    }
+
+    // TEMPORARY TEST CODE - remove before integration
+    // Receive the sample return with one broken mug for Return damaged, or all units intact.
+    private void adminTemporaryCheckSampleReturn(Long orderID, Long paymentID, Long packageID, Long returnID,
+            Long workerID, SharedOrderStatus status, String mugSku, OffsetDateTime checkedAt) {
+        boolean damaged = status == SharedOrderStatus.RETURN_DAMAGED;
+        Long eventID = adminTemporaryRecordSampleCustody(packageID, SHARED_CUSTODY_EVENT_RETURN_RECEIVED,
+                workerID, checkedAt);
         adminTemporaryCreateTestUserDatabase.sql("""
-                UPDATE delivery_package SET custody_status = :custodyStatus, current_handler_user_id = NULL
+                UPDATE delivery_return_receipt SET status = 'RECEIVED', received_at = :time,
+                    received_by_user_id = :workerID, receipt_event_id = :eventID, check_result = :result,
+                    condition = :condition
+                WHERE return_id = :returnID
+                """).param("time", checkedAt).param("workerID", workerID).param("eventID", eventID)
+                .param("result", status.name()).param("condition", damaged ? "DAMAGED" : "INTACT")
+                .param("returnID", returnID).update();
+        adminTemporaryCreateTestUserDatabase.sql("""
+                INSERT INTO delivery_return_line (return_id, product_id, quantity, unavailable_quantity)
+                SELECT :returnID, item.product_id, item.quantity, CASE WHEN :damaged AND product.sku = :sku THEN 1 ELSE 0 END
+                FROM order_item item JOIN product ON product.product_id = item.product_id
+                WHERE item.order_id = :orderID
+                """).param("returnID", returnID).param("damaged", damaged).param("sku", mugSku)
+                .param("orderID", orderID).update();
+        adminTemporaryCreateTestUserDatabase.sql("""
+                UPDATE delivery_package SET custody_status = 'WAREHOUSE', current_handler_user_id = NULL
                 WHERE package_id = :packageID
-                """).param("custodyStatus", SHARED_CUSTODY_STATUS_WAREHOUSE).param("packageID", packageID).update();
+                """).param("packageID", packageID).update();
+        packageAssignments.clear(packageID);
 
-        // An intact return restores the original allocation and adds back both inventory quantities.
         adminTemporaryCreateTestUserDatabase.sql("""
-                UPDATE stock_reservation SET status = :reservationStatus, consumed_at = NULL
-                WHERE payment_id = :paymentID
-                """).param("reservationStatus", SHARED_RESERVATION_STATUS_HELD).param("paymentID", paymentID).update();
+                WITH changed AS (
+                    UPDATE stock_reservation reservation SET quantity = reservation.quantity - line.unavailable_quantity,
+                        status = 'HELD', consumed_at = NULL
+                    FROM order_item item JOIN delivery_return_line line ON line.product_id = item.product_id
+                    WHERE reservation.order_item_id = item.order_item_id AND reservation.payment_id = :paymentID
+                      AND line.return_id = :returnID
+                    RETURNING reservation.order_item_id, reservation.payment_id, reservation.reserved_at,
+                        line.unavailable_quantity
+                )
+                INSERT INTO stock_reservation (order_item_id, payment_id, quantity, status, reserved_at, released_at)
+                SELECT order_item_id, payment_id, unavailable_quantity, 'RELEASED', reserved_at, :time
+                FROM changed WHERE unavailable_quantity > 0
+                """).param("paymentID", paymentID).param("returnID", returnID).param("time", checkedAt).update();
         adminTemporaryCreateTestUserDatabase.sql("""
-                UPDATE inventory
-                SET physical_stock = physical_stock + item.quantity,
-                    reserved_stock = reserved_stock + item.quantity,
-                    updated_at = NOW()
-                FROM order_item item
-                WHERE item.order_id = :orderID AND item.product_id = inventory.product_id
-                """).param("orderID", orderID).update();
-
-        return returnCustodyEventID;
+                WITH balance AS (
+                    UPDATE inventory stock SET physical_stock = stock.physical_stock + line.quantity - line.unavailable_quantity,
+                        reserved_stock = stock.reserved_stock + line.quantity - line.unavailable_quantity, updated_at = :time
+                    FROM delivery_return_line line
+                    WHERE line.return_id = :returnID AND line.product_id = stock.product_id
+                    RETURNING stock.product_id, line.quantity - line.unavailable_quantity AS good_units,
+                        line.unavailable_quantity AS broken_units, stock.physical_stock
+                )
+                INSERT INTO stock_movement (product_id, order_id, package_id, custody_event_id, actor_user_id,
+                    movement_type, quantity_delta, reserved_delta, units, physical_before, physical_after, event_time, reason_code)
+                SELECT product_id, :orderID, :packageID, :eventID, :workerID, 'PUT_BACK', good_units, good_units,
+                    good_units, physical_stock - good_units, physical_stock, :time, NULL FROM balance
+                UNION ALL
+                SELECT product_id, :orderID, :packageID, :eventID, :workerID, 'BROKEN', 0, 0, broken_units,
+                    physical_stock, physical_stock, :time, 'BROKEN' FROM balance WHERE broken_units > 0
+                """).param("orderID", orderID).param("packageID", packageID).param("eventID", eventID)
+                .param("workerID", workerID).param("returnID", returnID).param("time", checkedAt).update();
     }
 
     // TEMPORARY TEST CODE - remove before integration

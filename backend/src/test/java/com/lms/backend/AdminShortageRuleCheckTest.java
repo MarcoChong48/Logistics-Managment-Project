@@ -23,6 +23,8 @@ class AdminShortageRuleCheckTest {
         "READY_FOR_PICKING, false, ",
         "PICKING, false, ",
         "READY_FOR_PICKUP, true, WAREHOUSE",
+        "PICKING_FAILED, false, ",
+        "RETURN_DAMAGED, true, WAREHOUSE",
         "DELIVERY_FAILED, true, WAREHOUSE",
         "READY_FOR_REDELIVERY, true, WAREHOUSE"
     })
@@ -41,6 +43,8 @@ class AdminShortageRuleCheckTest {
     @CsvSource({
         "SHIPPED, true, DELIVERY",
         "OUT_FOR_DELIVERY, true, DELIVERY",
+        "AWAITING_WAREHOUSE, true, DELIVERY",
+        "AWAITING_WAREHOUSE, false, ",
         "DELIVERED, true, DELIVERY",
         "CANCELLED, true, WAREHOUSE",
         "DELIVERY_FAILED, true, DELIVERY"

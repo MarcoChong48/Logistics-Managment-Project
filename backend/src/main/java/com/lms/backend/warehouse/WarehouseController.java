@@ -186,6 +186,12 @@ public class WarehouseController {
         return warehousePickingService.warehouseConfirmPacking(orderReference);
     }
 
+    @PostMapping("/orders/{orderReference}/picking-task/cancel")
+    public WarehouseRecordScanResponse warehouseCancelPicking(@PathVariable String orderReference,
+            @RequestBody Map<String, Object> body) {
+        return warehousePickingService.warehouseCancelPicking(orderReference, body);
+    }
+
     // ===== SECTION 5: SCAN LOG =====
 
     /**

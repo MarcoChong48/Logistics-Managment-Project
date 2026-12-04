@@ -7,5 +7,9 @@ public record AdminViewOrderPickingTask(
         Long pickingTaskID,
         String taskStatus,
         Instant startTime,
-        Instant confirmPackingTime) {
+        Instant confirmPackingTime,
+        Instant failedTime,
+        String failureReason,
+        String failureNote,
+        String adminViewOrderPickingTaskFailedByUsername) {
 }

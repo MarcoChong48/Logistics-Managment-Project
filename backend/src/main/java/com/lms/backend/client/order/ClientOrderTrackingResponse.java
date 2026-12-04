@@ -7,7 +7,8 @@ import com.lms.backend.client.order.ClientOrderDetailsResponse.PaymentAttempt;
 
 public record ClientOrderTrackingResponse(String orderReference, String orderStatus, String statusLabel,
         Instant currentStatusSince, boolean historyComplete, List<TrackingEvent> progression,
-        List<DeliveryAttempt> deliveryAttempts, List<PaymentAttempt> paymentAttempts) {
+        List<DeliveryAttempt> deliveryAttempts, List<PaymentAttempt> paymentAttempts,
+        boolean canChangeDeliveryDetails) {
 
     public record TrackingEvent(String type, Instant occurredAt, Integer attemptNumber, Integer cycleNumber) {
     }

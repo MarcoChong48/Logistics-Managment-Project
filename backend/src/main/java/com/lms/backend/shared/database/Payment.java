@@ -45,4 +45,7 @@ public class Payment {
 
     @Column(name = "accepted_at")
     public Instant acceptedTime;
+
+    @Column(name = "recorded_by_user_id")
+    public Long recordedByUserID;
 }
