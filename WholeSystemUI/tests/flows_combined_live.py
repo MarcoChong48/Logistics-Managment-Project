@@ -203,8 +203,11 @@ class Preview:
         package = self.admin_order(ref, "Ready for pickup")["adminViewOrderPackage"]
         order_page = self.admin.locator("main")
         expect(order_page.get_by_text("Package ID", exact=True)).to_be_visible()
-        expect(order_page.get_by_text(str(package["packageID"]), exact=True)).to_be_visible()
-        expect(order_page.get_by_role("region", name="Delivery", exact=True).get_by_text(package[ASSIGNED], exact=False)).to_be_visible()
+        delivery = order_page.get_by_role("region", name="Delivery", exact=True)
+        package_id = delivery.locator("dt", has_text=re.compile(r"^Package ID$")).locator("xpath=following-sibling::dd[1]")
+        expect(package_id).to_have_text(str(package["packageID"]))
+        worker = delivery.locator("dt", has_text=re.compile(r"^Assigned Delivery Worker$")).locator("xpath=following-sibling::dd[1]")
+        expect(worker).to_contain_text(package[ASSIGNED])
         return package
 
     def change_worker(self, ref, status, username):
