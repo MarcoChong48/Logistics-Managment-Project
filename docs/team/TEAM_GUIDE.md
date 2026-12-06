@@ -20,7 +20,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-When the database is healthy, sign in as the bootstrap Admin with the temporary password you set. Choose a new password and sign in again. Keep `.env` local. [Local sign-in](http://127.0.0.1:8081/) · [Startup and schema checks](ADMIN_README.md)
+When the database is healthy, sign in as the bootstrap Admin with the temporary password you set. Choose a new password and sign in again. Keep `.env` local. [Local sign-in](http://127.0.0.1:8081/) · [Startup and schema checks](../roles/ADMIN_README.md)
 
 The bootstrap account is the super admin. It alone creates and changes Admin accounts. Other Admins can manage Clients, Warehouse Workers and Delivery Workers.
 
@@ -73,7 +73,7 @@ When your first page is ready, change only your role's return value in `SharedSt
 
 ## 8. Use the shared design
 
-Build pages with the parts in the [general design note](docs/DESIGN_NOTES_GENERAL.md) and `/shared/shared-common.css`. The note describes the layout, form controls, tables, messages and shared interactions.
+Build pages with the parts in the [general design note](../DESIGN_NOTES_GENERAL.md) and `/shared/shared-common.css`. The note describes the layout, form controls, tables, messages and shared interactions.
 
 ## 9. Coordinate changes to shared files
 

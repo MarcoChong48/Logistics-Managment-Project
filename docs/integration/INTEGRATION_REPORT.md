@@ -26,7 +26,7 @@ Paths in the following table are relative to the repository root or to `backend/
 
 | File | Step 1 resolution |
 | --- | --- |
-| `ADMIN_README.md` | Conflict resolved to the Stage 9 guide. The separate Client guide retains the Client-specific material. |
+| `docs/roles/ADMIN_README.md` | Conflict resolved to the Stage 9 guide. The separate Client guide retains the Client-specific material. |
 | `README.md` | Retained the Stage 9 guide text and linked the Client and Delivery guides. |
 | `backend/pom.xml` | Retained Admin's ZXing dependency and added Client's Stripe sandbox SDK dependency. Runtime Stripe activation is still opt-in. |
 | `shared/database/CustomerOrderRepository.java` | Retained Admin queries and added Client's existing ownership-scoped row lock, payment row lock and expiry lock with `SKIP LOCKED`. |

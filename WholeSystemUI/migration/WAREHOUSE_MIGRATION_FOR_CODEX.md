@@ -3,9 +3,9 @@
 Written 2026-11-23 by the Warehouse redesign chat. Part 8 (answers to Codex's first review) and the lines it
 corrects were added 2026-12-02. It builds on the Client migration
 (`migration/CLIENT_MIGRATION_FOR_CODEX.md`), which builds on the Admin migration
-(`GrandProject/AdminMigrationPreview/`, branch `admin-react-preview`: `ADMIN_UI_PREVIEW.md`,
-`frontend/scripts/stage-spring-preview.mjs`, `compose.preview.yaml`, `frontend/src/api/http.ts`, the `live*.ts`
-adapters, `testcase.md`). Every endpoint below names the file it was read from. Paths starting with `Integration/`
+(`GrandProject/AdminMigrationPreview/`, branch `admin-react-preview`: `docs/previews/ADMIN_UI_PREVIEW.md`,
+`frontend/scripts/stage-spring-preview.mjs`, `deploy/compose/compose.preview.yaml`, `frontend/src/api/http.ts`, the `live*.ts`
+adapters, `docs/testing/testcase.md`). Every endpoint below names the file it was read from. Paths starting with `Integration/`
 are inside `GrandProject/Integration/` (a copy of `integration/lms-20261122`); `.../warehouse/` means
 `Integration/backend/src/main/java/com/lms/backend/warehouse/`, `.../static/warehouse/` means
 `Integration/backend/src/main/resources/static/warehouse/`.
@@ -266,10 +266,10 @@ forwarding entries of Part 3 with `warehouse-legacy-entry.js`, and removes stale
 
 ### 7.2 Preview start and stop
 
-`compose.warehouse-preview.yaml` extends the Delivery integration overlay so the pickup-list endpoints exist.
+`deploy/compose/compose.warehouse-preview.yaml` extends the Delivery integration overlay so the pickup-list endpoints exist.
 The Warehouse stack has its own `lms_warehouse_preview` database, Compose volumes, and session cookie. It enables
 the inherited Client and Delivery previews on the same database so a Delivery Worker can verify the handoff.
-See the [Compose overlay](../../compose.warehouse-preview.yaml) and [Warehouse preview record](../../WAREHOUSE_UI_PREVIEW.md)
+See the [Compose overlay](../../deploy/compose/compose.warehouse-preview.yaml) and [Warehouse preview record](../../docs/previews/WAREHOUSE_UI_PREVIEW.md)
 for the configuration, bootstrap setup and test commands.
 
 ```powershell
@@ -279,13 +279,13 @@ npm run build:preview:client --prefix WholeSystemUI
 npm run build:preview:delivery --prefix WholeSystemUI
 npm run build:preview:warehouse --prefix WholeSystemUI
 npm run build:preview --prefix frontend
-docker compose -p lms-warehouse-redesign-preview -f compose.yaml -f compose.delivery-integration.yaml -f compose.warehouse-preview.yaml up -d --build backend
+docker compose -p lms-warehouse-redesign-preview -f compose.yaml -f deploy/compose/compose.delivery-integration.yaml -f deploy/compose/compose.warehouse-preview.yaml up -d --build backend
 ```
 
 Stop it (data kept):
 
 ```powershell
-docker compose -p lms-warehouse-redesign-preview -f compose.yaml -f compose.delivery-integration.yaml -f compose.warehouse-preview.yaml stop
+docker compose -p lms-warehouse-redesign-preview -f compose.yaml -f deploy/compose/compose.delivery-integration.yaml -f deploy/compose/compose.warehouse-preview.yaml stop
 ```
 
 Migration 08 (`08_warehouse_picking_commands.sql`) must be applied (`Integration/docs/integration/README.md`).
@@ -368,7 +368,7 @@ checked in turn; the progress count, the items and Confirm packing are reachable
 
 - `python tests/a11y_scan.py warehouse-live 1440 900` and `python tests/screenshots.py warehouse-live 390 844 <folder>`
   use the preview's account and order references from the environment. Run both checks at 390 and 1440 px.
-  Login goes through `/shared/shared-login.html`. The [preview record](../../WAREHOUSE_UI_PREVIEW.md) lists the variables.
+  Login goes through `/shared/shared-login.html`. The [preview record](../../docs/previews/WAREHOUSE_UI_PREVIEW.md) lists the variables.
 - `tests/flows_warehouse.py` checks the stand-in end to end (it uses the stand-in's test tools); run it with
   `npm run dev` before and after the adapter work to prove the pages did not change. The Client checks
   (`tests/flows_client.py`) must still pass.

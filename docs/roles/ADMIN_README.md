@@ -94,7 +94,7 @@ The flow service recreates `lms_flow_check` with the same initialization scripts
 
 ## Check the database
 
-On a fresh volume, PostgreSQL runs `01_create_tables.sql` followed by `03_admin_changes.sql`. Check [Health JSON](http://127.0.0.1:8081/api/shared/health) or list the 27 tables from PowerShell. The database instructions explain the seven Admin changes and how to apply the migration to a baseline-only volume. [Database setup](database/README.md)
+On a fresh volume, PostgreSQL runs `01_create_tables.sql` followed by `03_admin_changes.sql`. Check [Health JSON](http://127.0.0.1:8081/api/shared/health) or list the 27 tables from PowerShell. The database instructions explain the seven Admin changes and how to apply the migration to a baseline-only volume. [Database setup](../../database/README.md)
 
 ```powershell
 docker compose exec db psql -U lms -d lms -c "\dt"
@@ -117,4 +117,4 @@ For a test-data cleanup that keeps accounts, open **Test tools → Stage 9 → R
 
 ## Team integration
 
-Use the shared login and role folders in the team guide. The placeholder register identifies the interfaces and shared rows each owner needs to connect. The temporary code checklist lists the files and settings to remove at final hand-in. Keep test tools available while the team uses them to create local accounts. [Team guide](TEAM_GUIDE.md) · [Placeholder register](PLACEHOLDER_LIST.md) · [Temporary code checklist](TEMPORARY_CODE_LIST.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+Use the shared login and role folders in the team guide. The placeholder register identifies the interfaces and shared rows each owner needs to connect. The temporary code checklist lists the files and settings to remove at final hand-in. Keep test tools available while the team uses them to create local accounts. [Team guide](../team/TEAM_GUIDE.md) · [Placeholder register](../team/PLACEHOLDER_LIST.md) · [Temporary code checklist](../team/TEMPORARY_CODE_LIST.md) · [Third-party notices](../notices/THIRD_PARTY_NOTICES.md)

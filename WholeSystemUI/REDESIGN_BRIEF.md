@@ -83,7 +83,7 @@ MASTER Section 19.5.
 |---|---|---|
 | Client | `GrandProject/Integration/backend/src/main/resources/static/client/` | `GrandProject/Integration/CLIENT_README.md`; Java in `.../java/com/lms/backend/client/` |
 | Warehouse Worker | `.../static/warehouse/` | `.../java/com/lms/backend/warehouse/` (WarehouseController, WarehousePickupListController) |
-| Delivery Worker | `.../static/delivery/` | `GrandProject/Integration/docs/DELIVERY_INTEGRATION_ZH_HK.md`, `DELIVERY_TEAM_HANDOFF_ZH_HK.md`; Java in `.../java/com/lms/backend/delivery/` |
+| Delivery Worker | `.../static/delivery/` | `GrandProject/Integration/docs/DELIVERY_INTEGRATION_ZH_HK.md`, `docs/roles/DELIVERY_TEAM_HANDOFF_ZH_HK.md`; Java in `.../java/com/lms/backend/delivery/` |
 | Shared pages | `.../static/shared/` | `.../java/com/lms/backend/shared/login/`; `GrandProject/AdminMigrationPreview/ADMIN_UI_PREVIEW.md` |
 | Every system | | `GrandProject/PROJECT_DETAILS.md` (business rules, Sections 3 to 12); `GrandProject/Integration/docs/integration/README.md`; `GrandProject/Integration/TEAM_GUIDE.md` |
 
@@ -127,9 +127,9 @@ its `copy-lint` may be run as part of Step D.
 
 Each chat writes `migration/<ROLE>_MIGRATION_FOR_CODEX.md` (`CLIENT_`, `WAREHOUSE_`, `DELIVERY_`). Codex
 (ChatGPT) will use it to replace the current Spring-served pages of that system with the new pages, as it did
-for Admin (`GrandProject/AdminMigrationPreview/`, branch `admin-react-preview`: `ADMIN_UI_PREVIEW.md`,
-`frontend/scripts/stage-spring-preview.mjs`, `compose.preview.yaml`, `frontend/src/api/http.ts` and the
-`live*.ts` adapters, `testcase.md`). The file contains, in this order:
+for Admin (`GrandProject/AdminMigrationPreview/`, branch `admin-react-preview`: `docs/previews/ADMIN_UI_PREVIEW.md`,
+`frontend/scripts/stage-spring-preview.mjs`, `deploy/compose/compose.preview.yaml`, `frontend/src/api/http.ts` and the
+`live*.ts` adapters, `docs/testing/testcase.md`). The file contains, in this order:
 
 1. **The prompt for Codex**, ready to paste. It says what to migrate (this system's pages in
    `GrandProject/WholeSystemUI/` to the live backend), which sources to read first, and that the first reply
@@ -181,7 +181,7 @@ file it was read from.
 
 Client, Delivery, and Warehouse have all been migrated to the live Spring backend in that order. The Warehouse
 preview at `c627034` includes the Admin and shared pages and both earlier migrations. The four workspaces run
-together on port 18096 in the [combined preview](../COMBINED_UI_PREVIEW.md). Team sign-off is pending before
+together on port 18096 in the [combined preview](../docs/previews/COMBINED_UI_PREVIEW.md). Team sign-off is pending before
 cutover.
 
 ## 8. Decisions taken after the chats
@@ -198,4 +198,4 @@ cutover.
 | 2026-12-01 | Codex (Delivery review): lists with two and three packages for TC-D03 and TC-D04, and who gets the replacement list | Seeded in the preview database only: packages reach "ready" through the real pages, and the script writes only the list rows `createList` writes; the backend assigns them. The replacement list follows the workload rule and can go back to the closing worker, so TC-D03 is corrected. Whether to leave that worker out is the Delivery owner's call. Part 8.2 |
 | 2026-12-02 | Codex (Warehouse review): on a live task with a shortage, show a blocked "Resolve after restock" button or not | Not shown: the generic notice, Confirm packing blocked and "Report shortage" blocked. The task answer has only `hasOpenShortage`, so the page cannot tell which case waits for restock. `WAREHOUSE_MIGRATION_FOR_CODEX.md` Part 8.1 |
 | 2026-12-02 | Codex (Warehouse review): ten corrections (preview flag and routing, server values on the picking task, saved retries, Scan log masking, conflict codes, account names without hyphens, TC-W03, TC-W05, live visual scripts, Part 3 numbers) | All accepted; the file is corrected to match. The preview flag follows the Client and Delivery ones and is off by default. Work in a local clone `GrandProject/WarehouseMigrationPreview/` from `delivery-react-preview` at `4388eae`. Part 8.2 |
-| 2026-12-03 | Codex (combined review): run all four redesigned workspaces together | `combined-react-preview` starts from Warehouse `c627034` and uses a separate combined Compose project with one Spring origin and PostgreSQL database. See the [combined runbook](../COMBINED_UI_PREVIEW.md). |
+| 2026-12-03 | Codex (combined review): run all four redesigned workspaces together | `combined-react-preview` starts from Warehouse `c627034` and uses a separate combined Compose project with one Spring origin and PostgreSQL database. See the [combined runbook](../docs/previews/COMBINED_UI_PREVIEW.md). |

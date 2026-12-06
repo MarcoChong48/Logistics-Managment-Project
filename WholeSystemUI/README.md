@@ -116,7 +116,7 @@ first. `tests/roles.py` holds the page list and sample accounts of each role. `L
 
 Results, decisions and open points: `GrandProject/WholeSystemUI/changes/handover/CLIENT_PAGES_HANDOVER.md`. Design records:
 `design/DESIGN_PLAN_CLIENT.md`, `design/DESIGN_PLAN_CLIENT_CHANGES.md`, `design/critique/client/` and
-`design/WEB_GUIDELINES_REVIEW_CLIENT.md`. The live preview of the Client pages alone: [Client UI preview](../CLIENT_UI_PREVIEW.md).
+`design/WEB_GUIDELINES_REVIEW_CLIENT.md`. The live preview of the Client pages alone: [Client UI preview](../docs/previews/CLIENT_UI_PREVIEW.md).
 
 ---
 
@@ -172,7 +172,7 @@ python tests/states.py warehouse 1440 900 test-output/warehouse/states/1440     
 python tests/a11y_scan.py warehouse 390 844                                             # also 1440 900
 ```
 
-Run `python tests/flows_warehouse_live.py` from `WholeSystemUI` against [Changes Preview](../CHANGES_PREVIEW.md). This run creates local test fixtures and verifies that the worker assigned at packing collects the package by ID in Delivery. Set `LMS_PREVIEW_URL` and `LMS_CHANGES_TEST_PROJECT` together if you run a separate Changes Preview test stack.
+Run `python tests/flows_warehouse_live.py` from `WholeSystemUI` against [Changes Preview](../docs/previews/CHANGES_PREVIEW.md). This run creates local test fixtures and verifies that the worker assigned at packing collects the package by ID in Delivery. Set `LMS_PREVIEW_URL` and `LMS_CHANGES_TEST_PROJECT` together if you run a separate Changes Preview test stack.
 
 Results, decisions and open points: `GrandProject/WholeSystemUI/changes/handover/WAREHOUSE_PAGES_HANDOVER.md`. Design records:
 `design/DESIGN_PLAN_WAREHOUSE_CHANGES.md`, `design/critique/warehouse/` and `design/WEB_GUIDELINES_REVIEW_WAREHOUSE.md`.

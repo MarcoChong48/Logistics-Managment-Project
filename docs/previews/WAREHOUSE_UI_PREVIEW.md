@@ -13,7 +13,7 @@ npm run build:preview:client --prefix WholeSystemUI
 npm run build:preview:delivery --prefix WholeSystemUI
 npm run build:preview:warehouse --prefix WholeSystemUI
 npm run build:preview --prefix frontend
-$stack = @('compose','-p','lms-warehouse-redesign-preview','-f','compose.yaml','-f','compose.delivery-integration.yaml','-f','compose.warehouse-preview.yaml')
+$stack = @('compose','-p','lms-warehouse-redesign-preview','-f','compose.yaml','-f','deploy/compose/compose.delivery-integration.yaml','-f','deploy/compose/compose.warehouse-preview.yaml')
 docker @stack up -d --build backend
 Invoke-RestMethod http://127.0.0.1:18094/api/shared/health
 ```
@@ -78,4 +78,4 @@ The standard and role preview builds passed. The Warehouse browser fixtures pass
 
 ## Sign-off
 
-The standard Spring build keeps its legacy Warehouse entry and the Warehouse preview flag defaults to false. Team sign-off and agreement on the Warehouse API gaps are still required for cutover. [Migration handoff](WholeSystemUI/migration/WAREHOUSE_MIGRATION_FOR_CODEX.md#75-sign-off-before-the-switch)
+The standard Spring build keeps its legacy Warehouse entry and the Warehouse preview flag defaults to false. Team sign-off and agreement on the Warehouse API gaps are still required for cutover. [Migration handoff](../../WholeSystemUI/migration/WAREHOUSE_MIGRATION_FOR_CODEX.md#75-sign-off-before-the-switch)

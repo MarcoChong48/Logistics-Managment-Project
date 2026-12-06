@@ -11,7 +11,7 @@ npm ci --prefix WholeSystemUI
 npm run build:preview:client --prefix WholeSystemUI
 npm ci --prefix frontend
 npm run build:preview --prefix frontend
-docker compose -p lms-client-redesign-preview -f compose.yaml -f compose.client-preview.yaml up -d --build backend
+docker compose -p lms-client-redesign-preview -f compose.yaml -f deploy/compose/compose.client-preview.yaml up -d --build backend
 ~~~
 
 The first start applies the schema and migrations from files 01–08 in the preview database `lms_m10e_acceptance`. It loads Client fixtures before the optional sample data and before Spring creates the Admin account. Fixture Client usernames are `m10e-fixture-a` and `m10e-fixture-b`. The local synthetic password is `Linen7Route`. To override fixture credentials for a new volume, set the `LMS_M10E_TEST_<A|B|ROLE|FORCED>_{USERNAME,PASSWORD}` values before starting it. The review run updates its fixtures, including cancellation and read status. Initial fixture states are available in a freshly initialized preview volume.
@@ -23,7 +23,7 @@ Use the same host for login and any future Stripe Sandbox return. This preview h
 To stop the preview and retain its data, run:
 
 ~~~powershell
-docker compose -p lms-client-redesign-preview -f compose.yaml -f compose.client-preview.yaml stop
+docker compose -p lms-client-redesign-preview -f compose.yaml -f deploy/compose/compose.client-preview.yaml stop
 ~~~
 
 ## Verification on 1 December 2026
@@ -68,4 +68,4 @@ python tests/screenshots.py client-live 1440 900 test-output/client-live/1440
 
 ## Cutover
 
-Team sign-off is pending. The live order list can derive the **Pay** action from status and deadline. The order details page shows payment, refund and tracking facts. Requests after a failed delivery remain blocked while the Client endpoints are pending. The team needs to agree on these two gaps and schedule a separate Stripe Sandbox return check with file 05, Sandbox credentials and the Stripe CLI listener. See the [migration handoff](WholeSystemUI/migration/CLIENT_MIGRATION_FOR_CODEX.md#75-sign-off-before-the-switch).
+Team sign-off is pending. The live order list can derive the **Pay** action from status and deadline. The order details page shows payment, refund and tracking facts. Requests after a failed delivery remain blocked while the Client endpoints are pending. The team needs to agree on these two gaps and schedule a separate Stripe Sandbox return check with file 05, Sandbox credentials and the Stripe CLI listener. See the [migration handoff](../../WholeSystemUI/migration/CLIENT_MIGRATION_FOR_CODEX.md#75-sign-off-before-the-switch).

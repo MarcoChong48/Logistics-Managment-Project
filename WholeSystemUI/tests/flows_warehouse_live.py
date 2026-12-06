@@ -157,7 +157,7 @@ def scan(page, code, feedback=None):
 def db_row(query):
     stack = [
         "docker", "compose", "-p", os.environ.get("LMS_CHANGES_TEST_PROJECT", "lms-changes-preview"),
-        "-f", "compose.yaml", "-f", "compose.delivery-integration.yaml", "-f", "compose.changes-preview.yaml",
+        "-f", "compose.yaml", "-f", "deploy/compose/compose.delivery-integration.yaml", "-f", "deploy/compose/compose.changes-preview.yaml",
     ]
     result = subprocess.run(
         [*stack, "exec", "-T", "db", "psql", "-XAt", "-v", "ON_ERROR_STOP=1",

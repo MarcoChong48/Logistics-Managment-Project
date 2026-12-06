@@ -12,7 +12,7 @@ npm ci --prefix frontend
 npm run build:preview:client --prefix WholeSystemUI
 npm run build:preview:delivery --prefix WholeSystemUI
 npm run build:preview --prefix frontend
-$stack = @('compose','-p','lms-delivery-redesign-preview','-f','compose.yaml','-f','compose.delivery-integration.yaml','-f','compose.delivery-preview.yaml')
+$stack = @('compose','-p','lms-delivery-redesign-preview','-f','compose.yaml','-f','deploy/compose/compose.delivery-integration.yaml','-f','deploy/compose/compose.delivery-preview.yaml')
 docker @stack up -d --build backend
 Invoke-RestMethod http://127.0.0.1:18095/api/shared/health
 ```
@@ -28,7 +28,7 @@ Use the [Changes Preview guide](CHANGES_PREVIEW.md) to start the current preview
 The optional fixture query prints the package IDs, package codes, and assigned Delivery Workers for two or three packed orders in Changes Preview. Supply the order references from your run. Sign in as the assigned Delivery Worker and collect by package ID or package QR.
 
 ```powershell
-$changesStack = @('compose','-f','compose.yaml','-f','compose.delivery-integration.yaml','-f','compose.changes-preview.yaml')
+$changesStack = @('compose','-f','compose.yaml','-f','deploy/compose/compose.delivery-integration.yaml','-f','deploy/compose/compose.changes-preview.yaml')
 Get-Content -Raw preview-fixtures/delivery-assigned-packages.sql |
   docker @changesStack exec -T db psql -X -U lms -d lms_changes_preview `
     -v preview_project=lms-changes-preview -v order_references=TEST-0003,TEST-0004
@@ -61,4 +61,4 @@ Browser reports, database evidence, and screenshots are in the local `WholeSyste
 
 ## Cutover
 
-The Client cuts over first. Merge any later Client sign-off commits into this branch and repeat the shared sign-in and regression checks. Delivery cutover requires team sign-off on Part 7.5 of the migration brief and agreement on the open claim-policy and handoff gaps. The standard Spring build retains the existing Delivery entry and static assets. [Migration brief](WholeSystemUI/migration/DELIVERY_MIGRATION_FOR_CODEX.md#75-sign-off-before-the-switch)
+The Client cuts over first. Merge any later Client sign-off commits into this branch and repeat the shared sign-in and regression checks. Delivery cutover requires team sign-off on Part 7.5 of the migration brief and agreement on the open claim-policy and handoff gaps. The standard Spring build retains the existing Delivery entry and static assets. [Migration brief](../../WholeSystemUI/migration/DELIVERY_MIGRATION_FOR_CODEX.md#75-sign-off-before-the-switch)

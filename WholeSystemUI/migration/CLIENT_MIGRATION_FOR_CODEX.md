@@ -2,9 +2,9 @@
 
 Written 2026-11-23 by the Client redesign chat. Part 8 (answers to Codex's first review) and the lines it
 corrects were added 2026-12-01. It follows the pattern of the Admin migration
-(`GrandProject/AdminMigrationPreview/`, branch `admin-react-preview`: `ADMIN_UI_PREVIEW.md`,
-`frontend/scripts/stage-spring-preview.mjs`, `compose.preview.yaml`, `frontend/src/api/http.ts`, the `live*.ts`
-adapters, `testcase.md`). Every endpoint below names the file it was read from. Paths starting with
+(`GrandProject/AdminMigrationPreview/`, branch `admin-react-preview`: `docs/previews/ADMIN_UI_PREVIEW.md`,
+`frontend/scripts/stage-spring-preview.mjs`, `deploy/compose/compose.preview.yaml`, `frontend/src/api/http.ts`, the `live*.ts`
+adapters, `docs/testing/testcase.md`). Every endpoint below names the file it was read from. Paths starting with
 `Integration/` are inside `GrandProject/Integration/` (a copy of `integration/lms-20261122`);
 `.../client/` means `Integration/backend/src/main/java/com/lms/backend/client/`.
 
@@ -110,7 +110,7 @@ that does not parse, as `client-api.js` does (`isTime`).
 
 | Function | Endpoint | Request | Answer fields used | Source |
 |---|---|---|---|---|
-| `readClientAccount()` | `GET /api/client/account` | none | `userId` (decimal string), `username`, `createdAt`, `deliveryDefaults.{recipientName, contactPhone, deliveryAddress}` (each may be null) | `.../client/account/ClientAccountController.java`, `ClientAccountResponse.java`; `CLIENT_README.md` "Client account settings" |
+| `readClientAccount()` | `GET /api/client/account` | none | `userId` (decimal string), `username`, `createdAt`, `deliveryDefaults.{recipientName, contactPhone, deliveryAddress}` (each may be null) | `.../client/account/ClientAccountController.java`, `ClientAccountResponse.java`; `docs/roles/CLIENT_README.md` "Client account settings" |
 | `saveDeliveryDefaults(input)` | `PUT /api/client/account/delivery-defaults` | JSON with all three fields; `null` clears one; omitted properties are refused | the stored three values | same controller; `ClientDeliveryDefaults.java` (rules); `static/client/account-settings.js` |
 
 Endpoint feature not shown: `GET /api/client/account/delivery-defaults` (the page reads the same values through
@@ -149,7 +149,7 @@ its source text) and send it as a JSON number (`Number(id)` while safe, `JSON.ra
 
 Notes for the adapters:
 - `clientStep` and `stepNote` of an order row are **GAP** (the list answer has no payment, refund or request
-  fields; `CLIENT_README.md` says a list-level badge would need a bulk summary). Live: `clientStep = "PAY"` when
+  fields; `docs/roles/CLIENT_README.md` says a list-level badge would need a bulk summary). Live: `clientStep = "PAY"` when
   `orderStatus` is `AWAITING_PAYMENT` and `paymentDeadline` is in the future, otherwise `null`; `stepNote = null`.
   The order page shows the full payment, refund and request state.
 - The cancel answer has no refund facts. The adapter builds the success message from the details read just
@@ -166,7 +166,7 @@ Notes for the adapters:
 
 | Function | Endpoint | Request | Answer fields used | Source |
 |---|---|---|---|---|
-| `startCheckout(ref)` | `POST /api/client/orders/{orderReference}/checkout` | none (CSRF only) | `checkoutId`, `orderReference`, `amountHkd`, `checkoutExpiresAt`, `providerCheckoutAvailable`, `checkoutUrl` (only when a Stripe session exists) | `ClientOrderController.java`, `ClientCheckoutResponse.java`, `ClientCheckoutService.java`; `CLIENT_README.md` "Starting checkout", "Stripe Sandbox foundation" |
+| `startCheckout(ref)` | `POST /api/client/orders/{orderReference}/checkout` | none (CSRF only) | `checkoutId`, `orderReference`, `amountHkd`, `checkoutExpiresAt`, `providerCheckoutAvailable`, `checkoutUrl` (only when a Stripe session exists) | `ClientOrderController.java`, `ClientCheckoutResponse.java`, `ClientCheckoutService.java`; `docs/roles/CLIENT_README.md` "Starting checkout", "Stripe Sandbox foundation" |
 | `answerTestPayment(id, outcome)` | **stand-in only**: the stand-in's provider page. Live: the provider's hosted page (`checkoutUrl`); acceptance only through the verified webhook `POST /api/webhooks/stripe` | | | `.../client/stripe/StripeSandboxWebhookController.java` |
 
 Live behaviour of `CheckoutBox.tsx`: with `checkoutUrl`, "Open the payment page" is a link to it (the box
@@ -174,7 +174,7 @@ already does this for a URL that does not start with `stand-in:`); without it, t
 not switched on yet." with the hold timer (`providerCheckoutAvailable: false`, Stripe disabled by default).
 409 answers: `CLIENT_ORDER_STOCK_UNAVAILABLE` (the box offers "Open the order to cancel it"),
 `CLIENT_ORDER_CHECKOUT_NOT_AVAILABLE`, `CLIENT_STRIPE_AMOUNT_UNSUPPORTED` (show the message). Coming back from the
-provider confirms nothing (`CLIENT_README.md`). The return address (absolute, without `#`), the pending order
+provider confirms nothing (`docs/roles/CLIENT_README.md`). The return address (absolute, without `#`), the pending order
 reference kept in the tab and the Pay page's poll of `GET /api/client/orders/{ref}` are set out in Part 8.3
 (the stand-in confirms in 1.2 s; the live Pay page needs the poll).
 
@@ -196,15 +196,15 @@ them as they come.
 
 | Function | Live today | Proposed endpoint (for the team, not for this migration) | Source |
 |---|---|---|---|
-| `readAfterFailure(ref)` | Build it from the tracking answer: `failedAt` and `failureReason` from the last `DELIVERY_FAILED` attempt, `attemptCount` from `deliveryAttempts`, `packageBack` when a `PACKAGE_RETURNED_TO_WAREHOUSE` event follows it; `request: null`, `canChangeDetails: false`, `canRequest: false`, `blockedReason: "Requests after a failed delivery are not switched on yet. Call the shop to record your choice."` | `GET /api/client/orders/{ref}/after-failure` with the latest client instruction (`ClientInstruction.java`) | `order-details.html` (disabled "Request redelivery" / "Request cancellation" with "Requests are currently unavailable. They require confirmed Warehouse receipt and Admin approval."); `CLIENT_README.md` "Verification and deployment limits" |
-| `changeOrderDeliveryDetails(ref, fields)` | not available (the card hides the button when `canChangeDetails` is false) | `POST /api/client/orders/{ref}/delivery-details` → a new `OrderDeliveryDetail` version (`CLIENT_README.md` "Proposal for complete order history": proposed vs effective version) | `PROJECT_DETAILS.md` 4.5 |
+| `readAfterFailure(ref)` | Build it from the tracking answer: `failedAt` and `failureReason` from the last `DELIVERY_FAILED` attempt, `attemptCount` from `deliveryAttempts`, `packageBack` when a `PACKAGE_RETURNED_TO_WAREHOUSE` event follows it; `request: null`, `canChangeDetails: false`, `canRequest: false`, `blockedReason: "Requests after a failed delivery are not switched on yet. Call the shop to record your choice."` | `GET /api/client/orders/{ref}/after-failure` with the latest client instruction (`ClientInstruction.java`) | `order-details.html` (disabled "Request redelivery" / "Request cancellation" with "Requests are currently unavailable. They require confirmed Warehouse receipt and Admin approval."); `docs/roles/CLIENT_README.md` "Verification and deployment limits" |
+| `changeOrderDeliveryDetails(ref, fields)` | not available (the card hides the button when `canChangeDetails` is false) | `POST /api/client/orders/{ref}/delivery-details` → a new `OrderDeliveryDetail` version (`docs/roles/CLIENT_README.md` "Proposal for complete order history": proposed vs effective version) | `PROJECT_DETAILS.md` 4.5 |
 | `requestRedelivery(ref)`, `requestCancellation(ref)` | not available (blocked buttons with the reason above) | `POST /api/client/orders/{ref}/client-instruction` `{ type: "REDELIVER" \| "CANCEL" }`, source `TRACKING_PAGE` (`SharedInstructionSource.java`); the Admin decides with the existing `/api/admin/client-instructions/{id}/approve-redelivery`, `/approve-cancellation`, `/reject` (`admin/delivery/AdminDeliveryCaseController.java`) | `PROJECT_DETAILS.md` 4.5, 10.1 |
 
 ### 4.7 Shared session (already live through the Admin preview's shared pages)
 
 | Function (`src/shared/auth.ts`) | Endpoint | Source |
 |---|---|---|
-| session check (frame, `useLoad` redirects) | `GET /api/shared/session` (`sharedViewSessionIsLoggedIn`, `userID`, `username`, `role`, `mustChangePassword`, CSRF token and header name, `sharedViewSessionIdleTimeoutSeconds`, `sharedViewSessionTestModeIsEnabled`) | `shared/login/SharedLoginController.java`, `CLIENT_README.md` "Shared sign-in and password change" |
+| session check (frame, `useLoad` redirects) | `GET /api/shared/session` (`sharedViewSessionIsLoggedIn`, `userID`, `username`, `role`, `mustChangePassword`, CSRF token and header name, `sharedViewSessionIdleTimeoutSeconds`, `sharedViewSessionTestModeIsEnabled`) | `shared/login/SharedLoginController.java`, `docs/roles/CLIENT_README.md` "Shared sign-in and password change" |
 | `login` | `POST /api/shared/login` (`sharedLoginUserUsername`, `sharedLoginUserPassword`) → `sharedLoginUserNextPageWebAddress` | same |
 | `logout` | `POST /api/shared/logout` | same |
 | `extendSession` ("Stay logged in") | `POST /api/shared/session/extend` | same, line 74 |
@@ -222,7 +222,7 @@ them as they come.
 - **Idempotency-Key** on `POST /api/client/orders` only: one key per intended order, the whole key matches
   `[A-Za-z0-9._~-]{1,128}` (`client/api/rules.ts` `newIdempotencyKey` makes 32 hex characters); keep the key
   and the exact payload in the page until the order is confirmed, reuse both on "Retry the same order", make a
-  new key for a new order (`CLIENT_README.md` "Create Order retry protection"). The page already does this;
+  new key for a new order (`docs/roles/CLIENT_README.md` "Create Order retry protection"). The page already does this;
   the adapter only passes the header.
 - **Timeouts.** The current pages stop waiting after 30 s for Create Order, cancellation and notification
   actions and treat the result as unknown; keep this in the adapters (`AbortController`, `status: 0`).
@@ -266,7 +266,7 @@ when `sharedViewSessionTestModeIsEnabled` is false, as `App.tsx` does) or kept s
 | Lose the answer of the next order | Next Create Order is saved but its answer is dropped | No endpoint. Reproduce with the browser's offline switch after pressing "Place order", then "Retry the same order" (the replay returns the same order) |
 | Sell out in 15 seconds | Takes every available unit of a product | Admin test tool `POST /api/admin/temporary-test/product-stock` (`admin/temporarytest/AdminTemporaryTestToolController.java`, profile `admintest`, Admin session) |
 | Let the payment deadline pass | Cancels an unpaid order as the expiry job does | No endpoint; the expiry job (`ClientOrderExpiryJob.java`) runs each minute after the 24-hour deadline. For review, set `payment_deadline` of a fixture order in the preview database |
-| Test payment page (on Pay for order) | Pay with a test card / declined card | Stripe Sandbox hosted page with Stripe test cards (`CLIENT_README.md` "Stripe Sandbox foundation"); disabled by default |
+| Test payment page (on Pay for order) | Pay with a test card / declined card | Stripe Sandbox hosted page with Stripe test cards (`docs/roles/CLIENT_README.md` "Stripe Sandbox foundation"); disabled by default |
 | Move an order to its next step | Warehouse and Delivery steps | The Warehouse and Delivery pages (their migrations), or Admin test tools `sample-order-set` / `picking-order` for whole orders |
 | Record a failed delivery, Bring the package back | Failed attempt, return received | Admin test tool `failed-delivery-case` (creates a new case order), later the Delivery and Warehouse pages |
 | Decide my request as an Admin | Approve or reject the client's request | Admin pages (Delivery cases) once Client requests exist (GAP 4.6) |
@@ -276,7 +276,7 @@ when `sharedViewSessionTestModeIsEnabled` is false, as `App.tsx` does) or kept s
 
 ## 7. Review and cutover
 
-See the [Client preview record](../../CLIENT_UI_PREVIEW.md) for the implemented setup and the results of TC-C01 through TC-C09.
+See the [Client preview record](../../docs/previews/CLIENT_UI_PREVIEW.md) for the implemented setup and the results of TC-C01 through TC-C09.
 
 ### 7.1 Build and stage
 
@@ -292,7 +292,7 @@ copies `dist/` to `.spring-preview/client/redesign/`, writes the five forwarding
 
 ### 7.2 Preview start and stop
 
-`compose.client-preview.yaml` (model: `AdminMigrationPreview/compose.preview.yaml`):
+`deploy/compose/compose.client-preview.yaml` (model: `AdminMigrationPreview/compose.preview.yaml`):
 
 ```yaml
 name: lms-client-redesign-preview
@@ -315,17 +315,17 @@ services:
 npm ci --prefix WholeSystemUI
 npm run build:preview:client --prefix WholeSystemUI
 npm run build:preview --prefix frontend
-docker compose -p lms-client-redesign-preview -f compose.yaml -f compose.client-preview.yaml up -d --build backend
+docker compose -p lms-client-redesign-preview -f compose.yaml -f deploy/compose/compose.client-preview.yaml up -d --build backend
 ```
 
 Stop it (data kept):
 
 ```powershell
-docker compose -p lms-client-redesign-preview -f compose.yaml -f compose.client-preview.yaml stop
+docker compose -p lms-client-redesign-preview -f compose.yaml -f deploy/compose/compose.client-preview.yaml stop
 ```
 
 Load the Client fixtures into the preview database with `backend/src/test/js/client-portal-fixtures.sql`
-(`CLIENT_README.md` "Client Portal verification": psql variables `fixture_a`, `fixture_b`, `fixture_role`,
+(`docs/roles/CLIENT_README.md` "Client Portal verification": psql variables `fixture_a`, `fixture_b`, `fixture_role`,
 `fixture_forced`, `pass_a`, `pass_b`, `pass_role`, `pass_forced`; usernames starting with `m10e-fixture-`).
 They give two clients with orders, an accepted payment, failed delivery attempts and notifications.
 
@@ -441,13 +441,13 @@ packages and database files `01` to `03`, so none of the Part 4 endpoints exist 
    `integration/lms-20261122` (`896a42a`). Leave `GrandProject/Integration/`, `GrandProject/AdminMigrationPreview/`
    and `GrandProject/WholeSystemUI/` as they are.
 2. Cherry-pick `6083187` (the Admin preview commit) onto it. It changes no backend file; if `README.md`
-   conflicts, keep the Integration text and add one line linking `ADMIN_UI_PREVIEW.md`.
+   conflicts, keep the Integration text and add one line linking `docs/previews/ADMIN_UI_PREVIEW.md`.
 3. Copy `GrandProject/WholeSystemUI/` into the branch root as `WholeSystemUI/` (without `node_modules/`,
    `dist/` and `test-output/`) so the commands of Part 7 work as written, and do the adapter work in that copy.
 4. Database: the fresh volume of Compose project `lms-client-redesign-preview`, built from Integration's
    `database/01` to `08`. Never point the preview at the Admin preview's (18092) or the Integration stack's data.
 5. The Admin build is served so the shared pages (log in, welcome, change password) and the Admin test tools
-   of Part 6 work. On 18093, smoke-check Admin sign-in and sign-out (Admin `testcase.md` TC-01) and each Admin
+   of Part 6 work. On 18093, smoke-check Admin sign-in and sign-out (Admin `docs/testing/testcase.md` TC-01) and each Admin
    test tool Part 6 uses. If an Admin page breaks against the Integration Admin API, record it in the hand-over;
    do not change Admin pages in this migration.
 6. Commit on the branch; push only when the owner says so.
@@ -486,7 +486,7 @@ So `client-legacy-entry.js` only forwards and stores nothing for later; a signed
 - **Return route.** `#/client/payment-return` reads the entry. Valid: replace the address with
   `#/client/orders/<ref>/pay` in the checking state. Missing or not valid: replace it with `#/client/orders`
   and show "If you paid, your order shows as paid within a few minutes." Never read Stripe's query parameters;
-  a return proves nothing (`CLIENT_README.md`).
+  a return proves nothing (`docs/roles/CLIENT_README.md`).
 - **Checking.** The Pay page starts checking whenever a valid entry for its order exists, so a reload, or
   opening the order again after the session ended on the payment page and the client signed in again, keeps
   checking instead of offering to pay twice. It reads `GET /api/client/orders/{ref}` every 3 seconds for up to
@@ -497,4 +497,4 @@ So `client-legacy-entry.js` only forwards and stores nothing for later; a signed
 - **Testing with Stripe off.** Build it now. No `checkoutUrl` arrives while Stripe is off, so test the return
   path directly: in `tests/flows_client.py` on the stand-in (an order already paid, and one still awaiting
   payment) and on 18093 with TC-C09. A real Stripe Sandbox run (Stripe on, database file `05`, the Stripe CLI
-  listener of `CLIENT_README.md`) is not part of this sign-off; list it for the team (Part 7.5 item 4).
+  listener of `docs/roles/CLIENT_README.md`) is not part of this sign-off; list it for the team (Part 7.5 item 4).

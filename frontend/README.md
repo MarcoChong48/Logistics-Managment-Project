@@ -4,7 +4,7 @@ The LMS Admin redesign uses React, TypeScript and Tailwind CSS. It connects to t
 
 ## Run the live preview
 
-Run the build from this checkout's root and follow the [preview guide](../ADMIN_UI_PREVIEW.md) to start the isolated Spring Boot instance.
+Run the build from this checkout's root and follow the [preview guide](../docs/previews/ADMIN_UI_PREVIEW.md) to start the isolated Spring Boot instance.
 
 ```powershell
 npm ci --prefix frontend
@@ -27,7 +27,7 @@ The production assets are staged for Spring under `.spring-preview/`. Spring ser
 | `src/pages/` | Admin and shared screens |
 | `scripts/stage-spring-preview.mjs` | Stages the React output at the related Spring resource paths |
 
-`tests/flows_live.py` and `tests/live_visual.py` check the pages on the live preview of port 18097 ([preview guide](../ADMIN_UI_PREVIEW.md)). The other scripts under `tests/` were written for the original stand-in API and serve as design reference.
+`tests/flows_live.py` and `tests/live_visual.py` check the pages on the live preview of port 18097 ([preview guide](../docs/previews/ADMIN_UI_PREVIEW.md)). The other scripts under `tests/` were written for the original stand-in API and serve as design reference.
 
 ## Responsive layouts
 

@@ -39,7 +39,7 @@ With the default expiry job enabled, a hold on an unresolved unpaid order ends a
 
 ## Stripe Sandbox foundation
 
-Stripe is disabled by default. For an approved isolated sandbox run, apply [migration 05](database/README.md#stripe-sandbox-foundation) to that database and use environment configuration. Use a dedicated Stripe Sandbox with cards enabled and HKD settlement. The adapter uses one-time card Checkout in HKD with Adaptive Pricing disabled. It requires the saved total to fit exactly in minor units between HK$4.00 and HK$999,999.99. The upper bound uses the conservative eight-digit PaymentIntent API limit. The checkout returns HTTP 409 for an unsupported total before reserving stock. A free-order path remains a separate policy decision. [Stripe currency limits](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts) · [PaymentIntent amount](https://docs.stripe.com/api/payment_intents/create#create_payment_intent-amount)
+Stripe is disabled by default. For an approved isolated sandbox run, apply [migration 05](../../database/README.md#stripe-sandbox-foundation) to that database and use environment configuration. Use a dedicated Stripe Sandbox with cards enabled and HKD settlement. The adapter uses one-time card Checkout in HKD with Adaptive Pricing disabled. It requires the saved total to fit exactly in minor units between HK$4.00 and HK$999,999.99. The upper bound uses the conservative eight-digit PaymentIntent API limit. The checkout returns HTTP 409 for an unsupported total before reserving stock. A free-order path remains a separate policy decision. [Stripe currency limits](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts) · [PaymentIntent amount](https://docs.stripe.com/api/payment_intents/create#create_payment_intent-amount)
 
 | Environment variable | Sandbox setting |
 |---|---|
@@ -104,7 +104,7 @@ For each row, record the order, reserved quantity, and any payment or fulfillmen
 
 ## Create Order retry protection
 
-Install [migration 04](database/04_client_order_idempotency.sql) before starting the updated backend against an existing database. Fresh Compose volumes initialize it automatically. See the [installation steps](database/README.md#client-order-idempotency).
+Install [migration 04](../../database/04_client_order_idempotency.sql) before starting the updated backend against an existing database. Fresh Compose volumes initialize it automatically. See the [installation steps](../../database/README.md#client-order-idempotency).
 
 Create Order hashes the validated request with SHA-256 using a versioned encoding, sorting items by product ID and trimming outer whitespace from delivery fields. The Client-scoped key lock is taken before product locks. A matching request returns the stored 201 response, even after the order expires or is cancelled. The replay does not read prices, listings, or inventory. A different valid request with the same Client and key returns 409. Missing or invalid keys return 400. The response record, order, items, and delivery details commit together. Failed transactions leave the key available for retry.
 
@@ -168,7 +168,7 @@ await sharedSendRequest("POST", "/api/client/notifications/read-all")
 
 ### Business event writer
 
-Inject `ClientNotificationWriter` in the service responsible for the business change. Hold the existing order-row lock, persist the new order status and its event evidence, flush any JPA entities, then call the writer before committing. It joins the existing transaction, derives the recipient from the order, and verifies that the evidence belongs to that order. It returns `INSERTED` for a new notification, `ALREADY_RECORDED` for a previously committed or inserted event, and `EVIDENCE_MISSING` if no matching notification exists and the supplied evidence or status does not qualify. A direct publisher must roll back its transition if the expected evidence is missing. Keep the same persisted source IDs on retry. [Migration 06 and rollback notes](database/README.md#client-notification-event-identity)
+Inject `ClientNotificationWriter` in the service responsible for the business change. Hold the existing order-row lock, persist the new order status and its event evidence, flush any JPA entities, then call the writer before committing. It joins the existing transaction, derives the recipient from the order, and verifies that the evidence belongs to that order. It returns `INSERTED` for a new notification, `ALREADY_RECORDED` for a previously committed or inserted event, and `EVIDENCE_MISSING` if no matching notification exists and the supplied evidence or status does not qualify. A direct publisher must roll back its transition if the expected evidence is missing. Keep the same persisted source IDs on retry. [Migration 06 and rollback notes](../../database/README.md#client-notification-event-identity)
 
 | Event | When the responsible service calls the writer | Durable source ID |
 |---|---|---|

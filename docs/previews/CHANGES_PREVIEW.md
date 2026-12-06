@@ -7,7 +7,7 @@ The four workspaces share the `lms_changes_preview` database, the private delive
 Use Docker Desktop in Linux container mode, PowerShell, and Node.js with npm. On a fresh checkout, copy `.env.example` to `.env` and set a strong `LMS_BOOTSTRAP_ADMIN_TEMPORARY_PASSWORD`. Sign in as `admin_local` and complete the first-login password change. Use the current Admin password if you retain the database.
 
 ```powershell
-.\Start-ChangesPreview.ps1
+.\scripts\Start-ChangesPreview.ps1
 ```
 
 The script builds the Admin and three role bundles, applies the database migrations, and waits for Spring and PostgreSQL. Sign in from the preview home to open the React workspace for the account's role.
@@ -15,7 +15,7 @@ The script builds the Admin and three role bundles, applies the database migrati
 Stop the preview while retaining its database and proofs.
 
 ```powershell
-docker compose -f compose.yaml -f compose.delivery-integration.yaml -f compose.changes-preview.yaml stop
+docker compose -f compose.yaml -f deploy/compose/compose.delivery-integration.yaml -f deploy/compose/compose.changes-preview.yaml stop
 ```
 
 ## Backend changes

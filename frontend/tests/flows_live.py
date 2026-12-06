@@ -3,7 +3,7 @@
     python tests/flows_live.py 1440 900
     python tests/flows_live.py 390 844
 
-The preview must run (`Start-ChangesPreview.ps1`). Every run makes its own sample data with the Admin test tools and leaves it there. A cancelled
+The preview must run (`scripts/Start-ChangesPreview.ps1`). Every run makes its own sample data with the Admin test tools and leaves it there. A cancelled
 picking and a paid client order come from test accounts that do their own role's steps. The script prints each check and exits with 1 when one fails.
 """
 

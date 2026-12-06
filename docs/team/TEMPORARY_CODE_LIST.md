@@ -7,7 +7,7 @@ Search the backend source for `TEMPORARY TEST CODE` to find the marked code and 
 - [ ] Start from a fresh database volume, or run **Test tools → Stage 9 → Remove all test data** before removing the test tools. The tool clears operational tables and fixture accounts while keeping the signed-in Admin and non-test accounts.
 - [ ] In `compose.yaml`, remove the Stage 0 backend setting `SPRING_PROFILES_ACTIVE: admintest`.
 - [ ] In `compose.yaml`, remove the Stage 4 `flow-check` service declaration and its `check` profile, image build target, inherited environment, data source for `lms_flow_check`, flow-specific profile and reset overrides, schema and guide mounts, Maven and lock mounts, and service dependency. Remove the `&admin_backend_environment` anchor on `backend.environment` and the top-level `flow_check_lock` and `flow_check_maven` volume declarations. Keep the Admin application's environment settings and `postgres_data` volume.
-- [ ] Remove the Stage 9 inventory mounts in that service. They bind `PLACEHOLDER_LIST.md`, `TEMPORARY_CODE_LIST.md`, `backend/Dockerfile` and `compose.yaml` for S9-T10 and S9-T11.
+- [ ] Remove the Stage 9 inventory mounts in that service. They bind `docs/team/PLACEHOLDER_LIST.md`, `docs/team/TEMPORARY_CODE_LIST.md`, `backend/Dockerfile` and `compose.yaml` for S9-T10 and S9-T11.
 - [ ] In `compose.yaml`, replace the Stage 1 local bootstrap password with private configuration outside Git. Keep `LMS_BOOTSTRAP_ADMIN_USERNAME`, which has identified the super admin since Stage 4. Keep `LMS_BOOTSTRAP_ADMIN_RESET_ON_START` false and `LMS_SESSION_IDLE_TIMEOUT_MINUTES` at 15.
 
 ## Test mode and fixture tools

@@ -7,12 +7,12 @@
 ## 1. Delivery 已交付的改動
 
 - Delivery 已放入同一個 Java 21／Spring Boot 4.1.2 程式。前端使用 HTML、CSS 和原生 JavaScript。外送員沿用共用登入、角色權限、改密碼及閒置倒數。
-- 修改既有程式的一行，將 `DELIVERY_WORKER` 的登入首頁由 `/shared/shared-welcome.html` 改為 `/delivery/index.html`，並更新兩個共用測試。Admin 專屬 Java 和網頁檔案的直接修改為零。 [共用首頁規則](../backend/src/main/java/com/lms/backend/shared/login/SharedStartPageRule.java) · [首頁規則測試](../backend/src/test/java/com/lms/backend/SharedStartPageRuleCheckTest.java) · [角色流程測試](../backend/src/test/java/com/lms/backend/SharedRoleProtectionFlowCheckTest.java)
+- 修改既有程式的一行，將 `DELIVERY_WORKER` 的登入首頁由 `/shared/shared-welcome.html` 改為 `/delivery/index.html`，並更新兩個共用測試。Admin 專屬 Java 和網頁檔案的直接修改為零。 [共用首頁規則](../../backend/src/main/java/com/lms/backend/shared/login/SharedStartPageRule.java) · [首頁規則測試](../../backend/src/test/java/com/lms/backend/SharedStartPageRuleCheckTest.java) · [角色流程測試](../../backend/src/test/java/com/lms/backend/SharedRoleProtectionFlowCheckTest.java)
 - v4.0 小組合併版可執行自動分派、清單確認、逐件提貨、簽收、派送失敗及申報退件。Admin 與 Delivery 共用訂單、庫存及包裹資料。 [啟動及功能說明](DELIVERY_INTEGRATION_ZH_HK.md)
-- 小組合併版透過 Admin 原有的不可售庫存介面提供破損退件數量，供 Admin 計算可售庫存。 [庫存接駁](../backend/src/main/java/com/lms/backend/delivery/support/DeliveryUnavailableStockReader.java)
+- 小組合併版透過 Admin 原有的不可售庫存介面提供破損退件數量，供 Admin 計算可售庫存。 [庫存接駁](../../backend/src/main/java/com/lms/backend/delivery/support/DeliveryUnavailableStockReader.java)
 - Warehouse 收貨、Client 退件指示和 Admin 批准由正式模組接駁。獨立示範分支提供這些交接的模擬測試。示範取消會建立 `REQUESTED` 退款紀錄，代表已提出退款申請。
 
-### 現有 Delivery 接口
+### v4.0 歷史接口（不適用於現版提貨）
 
 | 操作 | 現有接口與用途 |
 | --- | --- |
@@ -21,7 +21,7 @@
 | 逐件提貨 | `POST /api/delivery/pickup-lists/{listId}/collect` 接收 `packageQrCode`，成功後記錄 `PICKED_UP`，並將該訂單設為 `SHIPPED`。 |
 | 申報退件 | `POST /api/delivery/packages/{id}/return` 接收 `reason`，建立待 Warehouse 收貨紀錄。實際收貨由 Warehouse 的正式功能接續。 |
 
-表內寫入接口適用於啟用 `delivery-full` 的版本，並須傳入 UUID `requestId`。各角色頁面呼叫本角色的 API，跨角色交接由後端服務處理。操作人由共用登入取得，再核對該人對指定訂單或包裹的權限。 [提貨接口](../backend/src/main/java/com/lms/backend/delivery/pickup/DeliveryPickupController.java) · [退件申報接口](../backend/src/main/java/com/lms/backend/delivery/returns/DeliveryReturnController.java)
+以上為 v4.0 交接紀錄。現版按包裹提貨，使用 `POST /api/delivery/packages/collect`；不要使用表內的舊清單接口測試 Changes Preview。參閱[現版提貨接口](../../backend/src/main/java/com/lms/backend/delivery/collect/DeliveryCollectionController.java)及[退件申報接口](../../backend/src/main/java/com/lms/backend/delivery/returns/DeliveryReturnController.java)。
 
 ## 2. 需要各組員完成的工作
 
@@ -31,7 +31,7 @@
 2. **正式退件收貨。** 以 `returnId`、`packageId` 及原提貨事件識別這次交接。逐項記錄實收數量、破損或缺失數量、原因、收貨人及時間。收貨確認後才更新保管、庫存及 `RETURN_RECEIVED` 事件。示範收貨採用整單數量及整件完好／破損，正式接口需要涵蓋部分退回或混合狀況。
 3. **例外處理。** 提供無法提貨的處理方式、逾時清單的在庫確認、破損貨品隔離及重新驗貨後解除暫停的規則。請界定 Warehouse 確認和 Admin 批准各自負責的步驟，並保留已提走包裹原有的保管紀錄。
 
-**接駁方法**　Warehouse 後端可呼叫現有的 `DeliveryPickupService.createList(warehouseUserId, packageIds, null)`。現有方法回傳清單 ID，標籤使用已保存的 `pickup_list.list_qr_code`。Warehouse 可建立自己的建單及標籤頁面。目前分派依啟用外送員未結束的清單數量排序，同分按使用者 ID 排序。 [清單及分派服務](../backend/src/main/java/com/lms/backend/delivery/pickup/DeliveryPickupService.java)
+**接駁方法（歷史）**　v4.0 以 `DeliveryPickupService.createList(warehouseUserId, packageIds, null)` 建立清單，標籤使用 `pickup_list.list_qr_code`。此方法並非現版接駁點；Changes Preview 請參閱[包裹分派](../../backend/src/main/java/com/lms/backend/shared/fulfillment/PackageAssignments.java)及[提貨服務](../../backend/src/main/java/com/lms/backend/delivery/collect/DeliveryCollectionService.java)。
 
 ### Client
 
@@ -39,7 +39,7 @@
 2. **提交及更新退件指示。** 由已登入的訂單擁有人提交 `REDELIVER` 或 `CANCEL`，並連到該訂單的 `RETURN_RECEIVED` 事件。重新派送同時提供該訂單的 `delivery_detail_id`。請確認何時可修改地址、替換或撤回待審指示，以及 Admin 已批准後如何處理後續要求。現有示範以 `SUPERSEDED` 結束舊的待審指示，正式狀態名稱須與 Admin、Database 對齊。
 3. **追蹤及通知。** 確認客戶看到的狀態、失敗原因、通知及簽收證明。若客戶可看證明，Client 後端需驗證訂單擁有人，再透過受保護的後端取用。現有 Delivery 的證明讀取適用於正處理該派送的外送員。
 
-**接駁方法**　Client 後端將指示寫入共用 `client_instruction`，以 `PENDING` 交給 Admin。追蹤頁讀取同一筆訂單的共用資料。共用指示欄位可區分 `TRACKING_PAGE` 及 `ADMIN_MANUAL`，如採用人工客服代錄，請先對齊核實方式及來源紀錄。 [共用表](../database/01_create_tables.sql) · [Admin 補充欄位](../database/03_admin_changes.sql)
+**接駁方法**　Client 後端將指示寫入共用 `client_instruction`，以 `PENDING` 交給 Admin。追蹤頁讀取同一筆訂單的共用資料。共用指示欄位可區分 `TRACKING_PAGE` 及 `ADMIN_MANUAL`，如採用人工客服代錄，請先對齊核實方式及來源紀錄。 [共用表](../../database/01_create_tables.sql) · [Admin 補充欄位](../../database/03_admin_changes.sql)
 
 ### Admin
 
@@ -47,7 +47,7 @@
 2. **改派及例外處理。** 確認外送員停用、清單逾時、重複失敗或客戶未回覆時，由誰跟進、取得在庫確認及批准解除。改派寫入工作責任歷史，實物保管人由確認退回及下一次實際提貨決定。
 3. **取消與退款。** 與付款負責人確認共用取消及退款接口、批准條件、退款金額和回寫責任。現有 Admin 取消與退款接口可供評估，以便短缺取消及退件取消使用同一套服務。
 
-**接駁方法**　Admin 後端在同一交易核對當前指示及退件，批准重新派送時保存已核准的地址版本，將訂單設為 `READY_FOR_REDELIVERY`，再建立新的清單。取消則更新訂單、釋放適用的預留及記錄退款請求。可沿用 Stage 6 的共用登入、帳戶管理及訂單時間線。 [取消接口](../backend/src/main/java/com/lms/backend/admin/placeholder/AdminOrderCancellationPlaceholder.java) · [退款接口](../backend/src/main/java/com/lms/backend/admin/placeholder/AdminRefundPlaceholder.java)
+**接駁方法**　Admin 後端在同一交易核對當前指示及退件，批准重新派送時保存已核准的地址版本，將訂單設為 `READY_FOR_REDELIVERY`，再建立新的清單。取消則更新訂單、釋放適用的預留及記錄退款請求。可沿用 Stage 6 的共用登入、帳戶管理及訂單時間線。 [取消接口](../../backend/src/main/java/com/lms/backend/admin/placeholder/AdminOrderCancellationPlaceholder.java) · [退款接口](../../backend/src/main/java/com/lms/backend/admin/placeholder/AdminRefundPlaceholder.java)
 
 ### Database
 
@@ -55,7 +55,7 @@
 2. 審閱本機 `07_delivery_changes.sql` 的分派欄位、退件明細、不可售庫存、防重複提交及派送摘要。現有本機次序為 `01_create_tables.sql` → `03_admin_changes.sql` → `07_delivery_changes.sql`。
 3. 統一實物、預留及不可售庫存的作用與寫入規則。確認 Supabase 測試資料庫的 schema、連線方式、遷移負責人及測試資料。連線憑證由環境負責人透過小組的私密設定方式提供。
 
-**接駁方法**　各角色後端使用同一套 PostgreSQL 資料。提貨、實收和取消各由一個交易完成其相關更新，並同步保存庫存變動和操作紀錄。現有 Delivery 寫入使用 UUID `requestId` 防止重複作用；請讓正式交接採用可重試的共用規則。 [Delivery 遷移](../database/07_delivery_changes.sql) · [寫入防重複處理](../backend/src/main/java/com/lms/backend/delivery/support/DeliveryCommands.java)
+**接駁方法**　各角色後端使用同一套 PostgreSQL 資料。提貨、實收和取消各由一個交易完成其相關更新，並同步保存庫存變動和操作紀錄。現有 Delivery 寫入使用 UUID `requestId` 防止重複作用；請讓正式交接採用可重試的共用規則。 [Delivery 遷移](../../database/07_delivery_changes.sql) · [寫入防重複處理](../../backend/src/main/java/com/lms/backend/delivery/support/DeliveryCommands.java)
 
 ### 付款、通知與部署
 
@@ -83,4 +83,4 @@
 需要 Delivery 或其他組員確認的事項：
 ```
 
-如使用 AI 協助，請一併提供這份文件、你的模組程式及共用 SQL。請 AI 先找出已存在的接口和資料表，再逐項回覆上述欄位，將現有實作、建議改動及仍需小組決定的事項標明。 [小組程式位置、共用登入與角色接口](../TEAM_GUIDE.md)
+如使用 AI 協助，請一併提供這份文件、你的模組程式及共用 SQL。請 AI 先找出已存在的接口和資料表，再逐項回覆上述欄位，將現有實作、建議改動及仍需小組決定的事項標明。 [小組程式位置、共用登入與角色接口](../team/TEAM_GUIDE.md)

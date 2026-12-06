@@ -13,7 +13,7 @@ This inventory covers the Admin project through Stage 9. The Admin browser pages
 | Spring Boot Web MVC test starter | Test-scope dependency in `backend/pom.xml` for rule and flow checks | Apache License 2.0 for the starter. The test dependencies it resolves have their own upstream notices. [Spring Boot](https://github.com/spring-projects/spring-boot/blob/main/LICENSE.txt) |
 | Apache Maven Wrapper 3.3.4 and Apache Maven 3.10.0 | Copied wrapper scripts `backend/mvnw` and `backend/mvnw.cmd` and the build distribution declared in `backend/.mvn/wrapper/maven-wrapper.properties` | Apache License 2.0. [Apache license](https://www.apache.org/licenses/LICENSE-2.0) · [Maven Wrapper](https://maven.apache.org/wrapper/) |
 
-Maven resolves transitive dependencies from [the POM](backend/pom.xml). The packaged Spring Boot JAR carries its runtime dependency JARs under `BOOT-INF/lib/`. Their upstream license and notice files remain in their own archives. The test dependencies are used during checks.
+Maven resolves transitive dependencies from [the POM](../../backend/pom.xml). The packaged Spring Boot JAR carries its runtime dependency JARs under `BOOT-INF/lib/`. Their upstream license and notice files remain in their own archives. The test dependencies are used during checks.
 
 ## Container images
 

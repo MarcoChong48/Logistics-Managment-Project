@@ -25,7 +25,7 @@ Java locations start at `backend/src/main/java/com/lms/backend/`. Interface decl
 | PO-09 | Client and Warehouse | `admin/product/AdminProductService.java` → `adminSaveNewProduct`, `adminEditProduct`, `adminActivateProduct`, `adminDeactivateProduct`. `admin/product/AdminProductImportService.java` → `adminSaveProductCSVLine`. `admin/product/AdminProductQRCodeService.java` → `adminViewProductQRCode`. | Client should list only `ACTIVE` products. Warehouse should use each product's inventory row and compare scanned QR text with the exact SKU. Admin maintains the catalogue and creates the stock row for each new product. |
 | PO-10 | Client, Warehouse and Delivery | `shared/login/SharedStartPageRule.java` → `sharedFindStartPage`. | Add one entry for each role's start page. The shared login and session response use this mapping. Non-Admin roles now see the shared welcome page. |
 
-The Database owner reviews the seven Admin schema changes with the team. The other development owners share the login guards, logging functions, notification writer and provisional status words. [Admin migration](database/03_admin_changes.sql) · [Database setup](database/README.md) · [Team guide](TEAM_GUIDE.md)
+The Database owner reviews the seven Admin schema changes with the team. The other development owners share the login guards, logging functions, notification writer and provisional status words. [Admin migration](../../database/03_admin_changes.sql) · [Database setup](../../database/README.md) · [Team guide](TEAM_GUIDE.md)
 
 
 ## Warehouse consumer references

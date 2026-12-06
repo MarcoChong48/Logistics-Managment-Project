@@ -4,7 +4,7 @@
     python tests/live_visual.py 390 844
     python tests/live_visual.py 390 844 order-cancelled,notifications    (only these)
 
-The preview must run (`Start-ChangesPreview.ps1`) and hold one sample order per status; the script makes a set with the Admin test tool when
+The preview must run (`scripts/Start-ChangesPreview.ps1`) and hold one sample order per status; the script makes a set with the Admin test tool when
 one is missing. The pictures go to `test-output/live/<width>/`. The checks are those of `screenshots.py` (sideways scroll, spill, cut-off text,
 small touch targets) and `a11y_scan.py` (names, labels, headings, icons). It exits with 1 when a page has a problem.
 """

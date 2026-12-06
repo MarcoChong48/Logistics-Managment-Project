@@ -1,6 +1,6 @@
 # LMS Admin manual test cases
 
-Follow the [preview setup guide](ADMIN_UI_PREVIEW.md) and open the [React preview](http://127.0.0.1:18092/). Run these checks on the preview’s test database with **Test tools** enabled. Use your local Admin account, generate fresh test cases for each run, and record the order references or refund numbers the tool returns.
+Follow the [preview setup guide](../previews/ADMIN_UI_PREVIEW.md) and open the [React preview](http://127.0.0.1:18092/). Run these checks on the preview’s test database with **Test tools** enabled. Use your local Admin account, generate fresh test cases for each run, and record the order references or refund numbers the tool returns.
 
 ### TC-01 · Admin sign-in and sign-out
 

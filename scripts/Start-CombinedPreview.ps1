@@ -7,10 +7,10 @@ function Invoke-CheckedCommand($Command, $Arguments) {
     }
 }
 
-Push-Location -LiteralPath $PSScriptRoot
+Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
-    $compose = @('compose', '-f', 'compose.yaml', '-f', 'compose.delivery-integration.yaml',
-        '-f', 'compose.combined-preview.yaml')
+    $compose = @('compose', '-f', 'compose.yaml', '-f', 'deploy/compose/compose.delivery-integration.yaml',
+        '-f', 'deploy/compose/compose.combined-preview.yaml')
     Invoke-CheckedCommand docker ($compose + @('config', '--quiet'))
     Invoke-CheckedCommand npm @('ci', '--prefix', 'WholeSystemUI')
     Invoke-CheckedCommand npm @('ci', '--prefix', 'frontend')

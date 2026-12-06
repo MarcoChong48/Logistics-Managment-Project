@@ -4,8 +4,8 @@ Written 2026-11-23 by the Delivery redesign chat. Part 8 (answers to Codex's fir
 corrects were added 2026-12-01; the Delivery migration now runs before the Warehouse one (Part 8.1). It builds on the Warehouse migration
 (`migration/WAREHOUSE_MIGRATION_FOR_CODEX.md`), which builds on the Client migration
 (`migration/CLIENT_MIGRATION_FOR_CODEX.md`), which builds on the Admin migration (`GrandProject/AdminMigrationPreview/`,
-branch `admin-react-preview`: `ADMIN_UI_PREVIEW.md`, `frontend/scripts/stage-spring-preview.mjs`,
-`compose.preview.yaml`, `frontend/src/api/http.ts`, the `live*.ts` adapters, `testcase.md`). Every endpoint below
+branch `admin-react-preview`: `docs/previews/ADMIN_UI_PREVIEW.md`, `frontend/scripts/stage-spring-preview.mjs`,
+`deploy/compose/compose.preview.yaml`, `frontend/src/api/http.ts`, the `live*.ts` adapters, `docs/testing/testcase.md`). Every endpoint below
 names the file it was read from. Paths starting with `Integration/` are inside `GrandProject/Integration/` (a copy of
 `integration/lms-20261122`); `.../delivery/` means `Integration/backend/src/main/java/com/lms/backend/delivery/`,
 `.../static/delivery/` means `Integration/backend/src/main/resources/static/delivery/`.
@@ -37,7 +37,7 @@ names the file it was read from. Paths starting with `Integration/` are inside `
 > `pickup/DeliveryPickupService.java`, `attempts/DeliveryAttemptController.java`, `attempts/DeliveryAttemptService.java`,
 > `attempts/DeliveryProofStore.java`, `returns/DeliveryReturnController.java`, `returns/DeliveryReturnService.java`,
 > `support/DeliveryCommands.java`, `support/DeliveryValues.java`), `GrandProject/Integration/docs/DELIVERY_INTEGRATION_ZH_HK.md`
-> and `DELIVERY_TEAM_HANDOFF_ZH_HK.md`, and the current pages in
+> and `docs/roles/DELIVERY_TEAM_HANDOFF_ZH_HK.md`, and the current pages in
 > `GrandProject/Integration/backend/src/main/resources/static/delivery/` (especially `assets/app/workspace.js`, whose
 > request keys, retry and redirect rules the adapters must keep).
 >
@@ -176,7 +176,7 @@ a live endpoint. What is still open:
 
 | Item | New pages | Live backend | What to do |
 |---|---|---|---|
-| Marking a notice as read | Not built: Notifications shows the flag "New" with the note "The Delivery system does not mark notices as read yet." and keeps "Unread only" (the current page's function) | No Delivery endpoint writes `notification.is_read` (`DeliveryWorkspaceService.notifications` only reads) | Not agreed in PROJECT_DETAILS; the handoff recommends "各角色的已讀狀態" (`DELIVERY_TEAM_HANDOFF_ZH_HK.md` 2, 通知負責人). If the team adds `POST /api/delivery/notifications/{id}/read`, add "Mark as read" with the shared `NoticeList` (`onMarkRead`), as the Warehouse page does |
+| Marking a notice as read | Not built: Notifications shows the flag "New" with the note "The Delivery system does not mark notices as read yet." and keeps "Unread only" (the current page's function) | No Delivery endpoint writes `notification.is_read` (`DeliveryWorkspaceService.notifications` only reads) | Not agreed in PROJECT_DETAILS; the handoff recommends "各角色的已讀狀態" (`docs/roles/DELIVERY_TEAM_HANDOFF_ZH_HK.md` 2, 通知負責人). If the team adds `POST /api/delivery/notifications/{id}/read`, add "Mark as read" with the shared `NoticeList` (`onMarkRead`), as the Warehouse page does |
 | Who may claim a list | Assigned lists only (the backend's Plan B, U-10): a list is shown and claimable only by the worker it is assigned to | `DeliveryPickupService.claim` refuses an owner other than the assigned worker; `assignOpenLists` gives each open list to the active worker with the fewest lists | PROJECT_DETAILS 9.1 says "No normal delivery pre-assignment is required. The first Delivery worker to claim the list is its one collector." The pages follow the backend; the team decides U-10 |
 | Releasing a package that could not be collected | The stand-in releases waiting and "Vehicle full" packages on Close list and keeps a package with a hold (packaging damaged, goods damaged, other) as a collection problem for the Warehouse | `closeList` marks every waiting and `CANNOT_COLLECT` item `RELEASED` and keeps `delivery_hold_reason` on the package | No page change: the live Warehouse needs a read of held packages (Warehouse migration 4.4) |
 | A reassigned delivery's new worker | The page says "An Admin moved this delivery to another worker." without a name | The workspace sends no name (`responsible` is a boolean in `activeTasks`) | Nothing, unless the team wants the name shown |
@@ -211,7 +211,7 @@ a live endpoint. What is still open:
   (`CameraScanWindow` `continuous`) and sends each code read to `collectPackage` one at a time, waiting for the answer
   before the next. The adapter needs nothing extra: a camera code and a typed code are the same request.
 - **Proof files.** PNG or JPEG only, at most `settings.photoLimitBytes` (5 MB; `SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE`
-  5MB in `compose.delivery-integration.yaml`). The pages check type and size before sending
+  5MB in `deploy/compose/compose.delivery-integration.yaml`). The pages check type and size before sending
   (`RecordOutcomePage.tsx` `capture`); a signature is drawn on white and saved as PNG (`CaptureBox.tsx`
   `SignatureWindow`), which passes the backend's ink check.
 - **Outcome rules.** Delivered needs at least one saved proof of the active attempt; Failed needs a reason, and a
@@ -232,7 +232,7 @@ a live endpoint. What is still open:
 ## 6. Test tools
 
 The current Delivery pages have no test tools (the Delivery demo API and test tools live on the separate branch
-`feature/delivery-v4-demo`, `DELIVERY_INTEGRATION_ZH_HK.md`). The new page `#/delivery/test-tools` (test mode only,
+`feature/delivery-v4-demo`, `docs/roles/DELIVERY_INTEGRATION_ZH_HK.md`). The new page `#/delivery/test-tools` (test mode only,
 `src/delivery/api/testTools.ts`) stands in for the other roles; on the live backend hide it (route it to Not found
 when `sharedViewSessionTestModeIsEnabled` is false) or keep it stand-in only.
 
@@ -267,7 +267,7 @@ forwarding `index.html` of decision 7 with `delivery-legacy-entry.js`, and remov
 
 ### 7.2 Preview start and stop
 
-`compose.delivery-preview.yaml` (model: `AdminMigrationPreview/compose.preview.yaml` and the Warehouse one), with the
+`deploy/compose/compose.delivery-preview.yaml` (model: `AdminMigrationPreview/compose.preview.yaml` and the Warehouse one), with the
 Delivery overlay so migration 07, the profile and the proof volume are in place:
 
 ```yaml
@@ -292,13 +292,13 @@ services:
 npm ci --prefix WholeSystemUI
 npm run build:preview:delivery --prefix WholeSystemUI
 npm run build:preview --prefix frontend
-docker compose -p lms-delivery-redesign-preview -f compose.yaml -f compose.delivery-integration.yaml -f compose.delivery-preview.yaml up -d --build backend
+docker compose -p lms-delivery-redesign-preview -f compose.yaml -f deploy/compose/compose.delivery-integration.yaml -f deploy/compose/compose.delivery-preview.yaml up -d --build backend
 ```
 
 Stop it (data and proofs kept):
 
 ```powershell
-docker compose -p lms-delivery-redesign-preview -f compose.yaml -f compose.delivery-integration.yaml -f compose.delivery-preview.yaml stop
+docker compose -p lms-delivery-redesign-preview -f compose.yaml -f deploy/compose/compose.delivery-integration.yaml -f deploy/compose/compose.delivery-preview.yaml stop
 ```
 
 Migrations 07 and 08 must be applied (`Integration/docs/integration/README.md`). Fixtures: as Admin with Test tools,
@@ -394,7 +394,7 @@ the capture boxes are full width on the phone; every button and link is at least
 - `python tests/flows_delivery_live.py --visual-only` runs the accessibility and screenshot checks at 390 and
   1440 px using the `delivery-live` role. It signs in through `/shared/shared-login.html` and finds list and order
   references in the authorized workspace. Run without `--visual-only` on fresh disposable fixtures for the live
-  workflow. See the [Delivery preview record](../../DELIVERY_UI_PREVIEW.md) for setup and fixture references.
+  workflow. See the [Delivery preview record](../../docs/previews/DELIVERY_UI_PREVIEW.md) for setup and fixture references.
 - `tests/flows_delivery.py` checks the stand-in end to end (it uses the stand-in's test tools); run it with `npm run
   dev` before and after the adapter work to prove the pages did not change. `tests/flows_client.py` and
   `tests/flows_warehouse.py` must still pass.

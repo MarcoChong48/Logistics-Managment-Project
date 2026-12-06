@@ -9,13 +9,13 @@ Use Docker Desktop in Linux container mode, PowerShell, and Node.js with npm. On
 Run from the checkout root:
 
 ```powershell
-.\Start-CombinedPreview.ps1
+.\scripts\Start-CombinedPreview.ps1
 ```
 
 The script installs the locked frontend dependencies, builds and stages the four workspaces, and waits for Spring and PostgreSQL. To stop the preview and retain its database and proofs, run:
 
 ```powershell
-docker compose -f compose.yaml -f compose.delivery-integration.yaml -f compose.combined-preview.yaml stop
+docker compose -f compose.yaml -f deploy/compose/compose.delivery-integration.yaml -f deploy/compose/compose.combined-preview.yaml stop
 ```
 
 ## Role entry points

@@ -1,6 +1,6 @@
 # LMS integration handoff
 
-Use the [changes preview](../../CHANGES_PREVIEW.md) for the updated workflows once the page adapters are merged. This handoff describes starting the shared backend and database directly.
+Use the [changes preview](../previews/CHANGES_PREVIEW.md) for the updated workflows once the page adapters are merged. This handoff describes starting the shared backend and database directly.
 
 Use the local integration checkout with Docker Desktop in Linux-container mode. Java 21 runs the Maven checks. Node.js 22 with Chrome or Edge runs the browser checks.
 
@@ -15,7 +15,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 Run the commands from the repository root on a fresh volume. For an existing local volume, define $stack, run docker @stack up -d db, then complete the database steps before starting the backend.
 
 ```powershell
-$stack = @('compose','-p','lms-integration-local','-f','compose.yaml','-f','compose.delivery-integration.yaml')
+$stack = @('compose','-p','lms-integration-local','-f','compose.yaml','-f','deploy/compose/compose.delivery-integration.yaml')
 docker @stack up --build -d
 docker @stack ps -a
 Invoke-RestMethod http://127.0.0.1:8081/api/shared/health
